@@ -1,0 +1,20 @@
+<?php
+namespace App\Models;
+
+use App\Traits\BelongsToBranch;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
+
+class Employee extends Model
+{
+    use HasFactory, SoftDeletes,BelongsToBranch;
+
+    protected $fillable = ['user_id' , 'job_title']; 
+
+    public function user()
+    {
+        return $this->belongsTo(User::class);
+    }
+    
+}
