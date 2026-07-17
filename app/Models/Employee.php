@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Employee extends Model
 {
-    use HasFactory, SoftDeletes,BelongsToBranch;
+    use HasFactory, SoftDeletes, BelongsToBranch;
 
     protected $fillable = ['user_id' , 'job_title']; 
 

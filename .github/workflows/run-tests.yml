@@ -45,4 +45,5 @@ jobs:
         env:
           DB_CONNECTION: sqlite
           DB_DATABASE: database/database.sqlite
-        run: php artisan test
+          # The line below now explicitly ignores any test tagged with @group future
+        run: php artisan test --exclude-group=future

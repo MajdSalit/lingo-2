@@ -2,6 +2,7 @@
 
 namespace Database\Factories;
 
+use App\Models\Role;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
@@ -24,11 +25,26 @@ class UserFactory extends Factory
     public function definition(): array
     {
         return [
-            'name' => fake()->name(),
+            // Grab a random role we seeded earlier, or leave null if none exist
+            'role_id' => Role::inRandomOrder()->first()?->id,
+            
+            // Generate realistic names
+            'first_name' => fake()->firstName(),
+            'middle_name' => fake()->firstName(),
+            'last_name' => fake()->lastName(),
+            
+            // Unique credentials
+            'user_name' => fake()->unique()->userName(),
             'email' => fake()->unique()->safeEmail(),
+            'phone_number' => fake()->phoneNumber(),
+            
+            // Auth data
             'email_verified_at' => now(),
             'password' => static::$password ??= Hash::make('password'),
-            'remember_token' => Str::random(10),
+            
+            // System states
+            'is_active' => fake()->boolean(90), // 90% chance they are an active user
+            'profile_image' => null, 
         ];
     }
 
