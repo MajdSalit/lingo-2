@@ -15,7 +15,8 @@ public function up(): void
         $table->id();
         
         // Foreign Keys (Primary Role and Address)
-        $table->foreignId('role_id')->nullable()->constrained('roles')->nullOnDelete();
+        //by komy, it's pointless here, as we already have the roles at role_user table.
+        //$table->foreignId('role_id')->nullable()->constrained('roles')->nullOnDelete();
         
         $table->string('email')->unique();
         $table->string('first_name');

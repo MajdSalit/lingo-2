@@ -14,7 +14,8 @@ public function up(): void
     Schema::create('courses', function (Blueprint $table) {
         $table->id();
         
-        // The Foreign Keys
+        // The Foreign Keys\
+        $table->string('course_name');
         $table->foreignId('branch_id')->constrained('branches')->restrictOnDelete();
         $table->foreignId('language_id')->constrained('languages')->restrictOnDelete();
         $table->foreignId('level_id')->constrained('levels')->restrictOnDelete();

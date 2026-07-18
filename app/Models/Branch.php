@@ -17,9 +17,4 @@ class Branch extends Model
         return $this->belongsTo(Area::class);
     }
 
-    // A branch has many registered students
-    public function students()
-    {
-        return $this->hasMany(Student::class);
-    }
 }

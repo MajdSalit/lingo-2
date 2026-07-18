@@ -28,14 +28,10 @@ class User extends Authenticatable
         'is_active' => 'boolean',
     ];
 
-    // 1-to-Many: The user's primary role directly on the users table
-    public function primaryRole()
-    {
-        return $this->belongsTo(Role::class, 'role_id');
-    }
+    
 
     // Many-to-Many: Additional roles via the role_user pivot table
-    public function additionalRoles()
+    public function roles()
     {
         return $this->belongsToMany(Role::class, 'role_user');
     }

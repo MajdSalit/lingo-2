@@ -15,16 +15,10 @@ class Role extends Model
         return $this->belongsToMany(Permission::class)->withPivot('is_core_permission')->withTimestamps();
     }
 
-    // Add this to app/Models/Role.php
     
-    // Users who have this as their primary role
-    public function primaryUsers()
-    {
-        return $this->hasMany(User::class, 'role_id');
-    }
 
     // Users who have this as a secondary role
-    public function secondaryUsers()
+    public function users()
     {
         return $this->belongsToMany(User::class, 'role_user');
     }

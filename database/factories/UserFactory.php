@@ -26,7 +26,7 @@ class UserFactory extends Factory
     {
         return [
             // Grab a random role we seeded earlier, or leave null if none exist
-            'role_id' => Role::inRandomOrder()->first()?->id,
+            //'role_id' => Role::inRandomOrder()->first()?->id,
             
             // Generate realistic names
             'first_name' => fake()->firstName(),
