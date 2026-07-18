@@ -16,6 +16,11 @@ class Area extends Model
         return $this->belongsTo(Governorate::class);
     }
 
+    public function branch()
+    {
+        return $this->hasMany(Branch::class);
+    }
+
     public function students()
     {
         return $this->hasMany(Student::class);

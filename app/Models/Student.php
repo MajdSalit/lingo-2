@@ -1,4 +1,5 @@
 <?php
+
 namespace App\Models;
 
 use App\Traits\BelongsToBranch;
@@ -8,19 +9,13 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Student extends Model
 {
-    use HasFactory, SoftDeletes,BelongsToBranch;
+    use HasFactory, SoftDeletes, BelongsToBranch;
 
-    protected $fillable = ['user_id', 'branch_id', 'residence_area_id'];
+    protected $fillable = ['user_id', 'residence_area_id'];
 
     public function user()
     {
         return $this->belongsTo(User::class);
-    }
-    
-    // The branch they study at
-    public function branch()
-    {
-        return $this->belongsTo(Branch::class);
     }
 
     // Where they live

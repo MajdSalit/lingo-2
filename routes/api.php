@@ -1,9 +1,12 @@
 <?php
 
-use Illuminate\Http\Request;
+use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\StudentController;
 use Illuminate\Support\Facades\Route;
 
-use App\Http\Controllers\Api\StudentController;
+
+// Public Route (No auth required to hit this)
+Route::post('/login', [AuthController::class, 'login']);
 
 // Grouping by middleware (assuming they need to be logged in and have a branch)
 Route::middleware('auth:sanctum')->group(function () {

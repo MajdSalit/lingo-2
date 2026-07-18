@@ -1,4 +1,5 @@
 <?php
+
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -14,5 +15,10 @@ class Governorate extends Model
     public function students()
     {
         return $this->hasManyThrough(Student::class, Area::class);
+    }
+
+    public function areas()
+    {
+        return $this->hasMany(Area::class);
     }
 }
