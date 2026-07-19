@@ -29,4 +29,23 @@ class AuthService implements AuthServiceInterface{
         // 4. Generate and return the Sanctum Bearer token
         return $user->createToken('auth_token')->plainTextToken;
     }
+
+    #[Override]
+    public function logout(): bool
+    {
+        /** @var \App\Models\User $user */
+        $user=Auth::user();
+
+        if($user && $user->currentAccessToken()){
+            //Tell Intelephense exactly what class this token actually is
+            /** @var \Laravel\Sanctum\PersonalAccessToken $token */
+            $token = $user->currentAccessToken();
+
+            $token->delete();
+
+            return true;
+        }
+
+        return false;
+    }
 }
