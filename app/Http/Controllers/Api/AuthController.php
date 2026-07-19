@@ -32,4 +32,14 @@ class AuthController extends Controller
             'token' => $token
         ], 200);
     }
+
+    public function logout(){
+        $this->authService->logout();
+
+        // Handle Success (Strictly adhering to your Frontend CDC)
+        return response()->json([
+            'status' => true,
+            'message' => 'token destroyed successfully!'
+        ], 200);
+    }
 }

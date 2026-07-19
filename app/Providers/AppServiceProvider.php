@@ -3,11 +3,12 @@
 namespace App\Providers;
 
 use App\Interfaces\AuthServiceInterface;
+use app\Interfaces\EmployeeServiceInterface;
 use App\Interfaces\StudentServiceInterface;
 use App\Services\AuthService;
 use App\Services\StudentService;
 use Illuminate\Support\ServiceProvider;
-
+use App\Services\EmployeeService;
 class AppServiceProvider extends ServiceProvider
 {
     /**
@@ -20,6 +21,8 @@ class AppServiceProvider extends ServiceProvider
         
         // Bind the Auth Interface to the concrete Service
         $this->app->bind(AuthServiceInterface::class, AuthService::class);
+
+        $this->app->bind(EmployeeServiceInterface::class, EmployeeService::class);
     }
 
     /**
