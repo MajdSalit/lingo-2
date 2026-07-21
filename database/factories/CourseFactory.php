@@ -17,6 +17,8 @@ class CourseFactory extends Factory
     {
         return [
             // Grab a random branch that we already created in our BranchSeeder
+            'course_name' => 'level 1',
+            // Grab a random branch that we already created in our BranchSeeder
             'branch_id' => Branch::inRandomOrder()->first()->id ?? Branch::factory(),
             // Inside CourseFactory.php definition() 
             'language_id' => Language::inRandomOrder()->first()->id,

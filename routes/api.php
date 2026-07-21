@@ -2,9 +2,10 @@
 
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\EmployeeController;
-use App\Http\Controllers\Api\StudentController;
+use App\Http\Controllers\Api\HomePageController;
 use Illuminate\Support\Facades\Route;
-
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 
 // Public Route (No auth required to hit this)
 Route::post('/login', [AuthController::class, 'login']);
@@ -13,4 +14,16 @@ Route::middleware('auth:sanctum')->group(function () {
     
     Route::post('logout' , [AuthController::class ,'logout']);
     Route::post('/createEmployee', [EmployeeController::class, 'createEmployee']);
+    Route::get('/dashboard/admin', [HomePageController::class, 'adminDashboard']);
+});
+
+
+//used for testing the data laravel recieves from jmeter requests
+Route::post('/test-jmeter', function (Request $request) {
+    Log::info('--- JMeter Request Received ---');
+    Log::info('Headers:', $request->headers->all());
+    Log::info('Raw Body:', [$request->getContent()]);
+    Log::info('Parsed Data:', $request->all());
+    
+    return response()->json(['status' => 'received']);
 });

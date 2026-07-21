@@ -185,4 +185,6 @@ return [
         // 'Example' => App\Facades\Example::class,
     ])->toArray(),
 
+    'rate_limit_whitelist' => env('RATE_LIMIT_WHITELIST', ''),
+
 ];

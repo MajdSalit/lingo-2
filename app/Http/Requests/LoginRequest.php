@@ -23,7 +23,9 @@ class LoginRequest extends FormRequest
     {
         return [
             'email'=>['required' , 'email'],
-            'passsword'=>['required' , 'string', 'min:8'],
+            'password'=>['required' , 'string', 'min:8'],
+            'device_name' => ['required', 'string', 'max:255'], 
+            'device_uuid' => ['required', 'string', 'uuid'],
         ];
     }
 }

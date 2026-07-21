@@ -24,7 +24,20 @@ class RouteServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // --- ENTERPRISE RATE LIMITER WITH WHITELIST ---
         RateLimiter::for('api', function (Request $request) {
+            
+            // 1. Fetch and clean the whitelist from the configuration (set in config/app.php)
+            $whitelistString = config('app.rate_limit_whitelist', '');
+            $whitelist = array_filter(array_map('trim', explode(',', $whitelistString)));
+
+            // 2. JMeter / CI-CD Bypass check
+            if (in_array($request->ip(), $whitelist)) {
+                return Limit::none(); // Unlimited requests for load testing
+            }
+
+            // 3. Standard Enterprise Throttle (60 requests per minute)
+            // It tracks authenticated users by their ID, and guests by their IP address.
             return Limit::perMinute(60)->by($request->user()?->id ?: $request->ip());
         });
 
