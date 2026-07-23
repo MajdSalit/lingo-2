@@ -1,7 +1,7 @@
 <?php
 namespace App\Services;
 
-use App\Interfaces\LanguageServiceInterface;
+use App\Interfaces\AdminInterfaces\LanguageServiceInterface;
 use App\Models\Course;
 use App\Models\Language;
 use App\Models\Level;

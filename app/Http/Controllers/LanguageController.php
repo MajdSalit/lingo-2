@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Interfaces\LanguageServiceInterface;
+use App\Interfaces\AdminInterfaces\LanguageServiceInterface;
 use Illuminate\Http\Request;
 
 class LanguageController extends Controller

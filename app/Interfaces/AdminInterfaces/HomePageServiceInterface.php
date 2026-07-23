@@ -1,5 +1,5 @@
 <?php
-namespace App\Interfaces;
+namespace App\Interfaces\AdminInterfaces;
 
 interface HomePageServiceInterface{
     /**
