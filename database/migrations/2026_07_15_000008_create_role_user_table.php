@@ -12,22 +12,18 @@ return new class extends Migration
     public function up(): void
     {
         Schema::create('role_user', function (Blueprint $table) {
-            // We don't usually need a primary ID on a simple pivot table, 
-            // just the foreign keys as shown in your ERD.
-            
-            $table->foreignId('role_id')->constrained('roles')->cascadeOnDelete();
+            $table->id();
             $table->foreignId('user_id')->constrained('users')->cascadeOnDelete();
-            
-            // Prevent assigning the exact same secondary role to a user multiple times
-            $table->unique(['role_id', 'user_id']);
+            $table->foreignId('role_id')->constrained('roles')->cascadeOnDelete();
+            $table->timestamps();
+            $table->softDeletes();
         });
     }
-
     /**
      * Reverse the migrations.
      */
     public function down(): void
     {
-        Schema::dropIfExists('role_user');
+        Schema::dropIfExists('role_users');
     }
 };

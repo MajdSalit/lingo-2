@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Student extends Model
 {
-    use HasFactory, SoftDeletes, BelongsToBranch;
+    use HasFactory, SoftDeletes;
 
     protected $fillable = ['user_id', 'residence_area_id'];
 

@@ -17,4 +17,9 @@ class Branch extends Model
         return $this->belongsTo(Area::class);
     }
 
+    public function lessonplan()
+    {
+        return $this->hasMany(LessonPlan::class);
+    }
+
 }

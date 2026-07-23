@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\EmployeeController;
 use App\Http\Controllers\Api\HomePageController;
+use App\Http\Controllers\LanguageController;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -15,10 +16,16 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('logout' , [AuthController::class ,'logout']);
     Route::post('/createEmployee', [EmployeeController::class, 'createEmployee']);
     Route::get('/dashboard/admin', [HomePageController::class, 'adminDashboard']);
+    Route::get('/getAllLanguages', [LanguageController::class, 'getAllLanguages']);
 });
 
 
-//used for testing the data laravel recieves from jmeter requests
+/*used for testing the data laravel recieves from jmeter requests
+//guide on using this API:
+1-first of all you point the jmeter request on this API 
+2-launch the request
+3-open the following path Lingo/storage/logs/laravel.log
+4-check the values that appear at the end of the log*/
 Route::post('/test-jmeter', function (Request $request) {
     Log::info('--- JMeter Request Received ---');
     Log::info('Headers:', $request->headers->all());
