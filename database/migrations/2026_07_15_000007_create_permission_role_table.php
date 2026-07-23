@@ -15,7 +15,7 @@ return new class extends Migration
             // Foreign Keys linking to permissions and roles
             $table->foreignId('permission_id')->constrained('permissions')->cascadeOnDelete();
             $table->foreignId('role_id')->constrained('roles')->cascadeOnDelete();
-            $table->boolean('is_core_permission');
+            $table->boolean('is_core_permission')->default(1);
             
             // Ensure a role cannot be assigned the exact same permission twice
             $table->unique(['permission_id', 'role_id']);

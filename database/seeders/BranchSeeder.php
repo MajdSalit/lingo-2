@@ -1,32 +1,28 @@
 <?php
-
 namespace Database\Seeders;
 
-use App\Models\Branch;
-use App\Models\Area;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\DB;
 
 class BranchSeeder extends Seeder
 {
     public function run(): void
     {
-        // Find the specific areas
-        $damascusArea = Area::where('name', 'Damascus City Center')->first();
-        $alHawashArea = Area::where('name', 'Al Hawash - Wadi Al Nasara')->first();
+        $branches = ['branch-1', 'branch-2', 'branch-3', 'branch-4', 'branch-5'];
 
-        // Create the Branches
-        if ($damascusArea) {
-            Branch::firstOrCreate(
-                ['name' => 'Linguaphone Damascus'],
-                ['area_id' => $damascusArea->id, 'phone' => '011-1234567', 'is_active' => true]
-            );
+        $areas = DB::table('areas')->pluck('id');
+
+        $B = [];
+        foreach ($branches as $index => $branch) {
+            $B[] = [
+                'name'       => $branch,
+                // Use the matching index to grab the corresponding area ID
+                'area_id'    => $areas[$index], 
+                'created_at' => now(),
+                'updated_at' => now()
+            ];
         }
 
-        if ($alHawashArea) {
-            Branch::firstOrCreate(
-                ['name' => 'Linguaphone Al Hawash'],
-                ['area_id' => $alHawashArea->id, 'phone' => '031-7654321', 'is_active' => true]
-            );
-        }
+        DB::table('branches')->insert($B);
     }
 }

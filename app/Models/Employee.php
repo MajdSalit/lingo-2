@@ -1,4 +1,5 @@
 <?php
+
 namespace App\Models;
 
 use App\Traits\BelongsToBranch;
@@ -10,12 +11,15 @@ class Employee extends Model
 {
     use HasFactory, SoftDeletes, BelongsToBranch;
 
-    protected $fillable = ['user_id' , 'job_title']; 
+    protected $fillable = ['user_id', 'job_title'];
+
+    public function teacher()
+    {
+        return $this->hasOne(Teacher::class);
+    }
 
     public function user()
     {
         return $this->belongsTo(User::class);
     }
-    
-
 }
