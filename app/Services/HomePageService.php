@@ -4,6 +4,7 @@ namespace App\Services;
 use App\Interfaces\HomePageServiceInterface;
 use App\Models\Course;
 use App\Models\Employee;
+use App\Models\Role;
 use App\Models\Student;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -17,10 +18,16 @@ class HomePageService implements HomePageServiceInterface{
         // (BelongsToBranch scope automatically filters these by the Admin's branch!)
         $totalStudents=Student::count();
         $totalCourses=Course::count();
-        // Teachers are Employees linked to the 'Teacher' role (Assuming role_id 3 is Teacher)
-        $totalTeachers = Employee::whereHas('user', function ($query) {
-            $query->where('role_id', 3);
+
+        //getting the teacher role id
+        $teacherRoleId=Role::where('name','Teacher')->value('id');
+
+        
+        // Teachers are Employees linked to the 'Teacher' role 
+        $totalTeachers = Employee::whereHas('user.roles', function ($query) use ($teacherRoleId) {
+            $query->where('roles.id', $teacherRoleId);
         })->count();
+        
 
         //2-student registrations in the last 6 months 
         $studentRegistrations= $this->getMonthlyStudentRegistrations();
