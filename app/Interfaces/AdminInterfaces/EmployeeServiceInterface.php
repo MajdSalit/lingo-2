@@ -1,5 +1,5 @@
 <?php
-namespace app\Interfaces;
+namespace app\Interfaces\AdminInterfaces;
 interface EmployeeServiceInterface
 {
     /**

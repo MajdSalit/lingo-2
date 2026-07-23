@@ -1,5 +1,5 @@
 <?php
-namespace App\Interfaces;
+namespace App\Interfaces\AdminInterfaces;
 
 use Illuminate\Database\Eloquent\Collection;
 

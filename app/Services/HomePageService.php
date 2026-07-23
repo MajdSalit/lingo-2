@@ -1,7 +1,7 @@
 <?php
 namespace App\Services;
 
-use App\Interfaces\HomePageServiceInterface;
+use App\Interfaces\AdminInterfaces\HomePageServiceInterface;
 use App\Models\Course;
 use App\Models\Employee;
 use App\Models\Role;
