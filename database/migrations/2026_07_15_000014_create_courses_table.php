@@ -21,7 +21,7 @@ public function up(): void
         $table->foreignId('level_id')->constrained('levels')->restrictOnDelete();
         
         // The rest of your data
-        $table->text('description');
+        $table->text('description')->nullable();
         $table->unsignedBigInteger('price_in_dollar');
         $table->unsignedBigInteger('price_in_new_syp');
         $table->integer('duration');

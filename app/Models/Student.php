@@ -25,4 +25,9 @@ class Student extends Model
         // we must pass our custom foreign key as the second argument.
         return $this->belongsTo(Area::class, 'residence_area_id');
     }
+
+    public function courses()
+    {
+        return $this->belongsToMany(Course::class, 'student_course', 'student_id', 'course_id');
+    }
 }
