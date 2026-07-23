@@ -12,17 +12,12 @@ return new class extends Migration
 public function up(): void
 {
     Schema::create('users', function (Blueprint $table) {
-        $table->id();
-        
-        // Foreign Keys (Primary Role and Address)
-        //by komy, it's pointless here, as we already have the roles at role_user table.
-        //$table->foreignId('role_id')->nullable()->constrained('roles')->nullOnDelete();
-        
+        $table->id();        
         $table->string('email')->unique();
         $table->string('first_name');
         $table->string('middle_name');
         $table->string('last_name');
-        $table->string('user_name')->unique();
+        //$table->string('user_name')->unique();
         $table->string('phone_number')->nullable();
         $table->string('password');
         

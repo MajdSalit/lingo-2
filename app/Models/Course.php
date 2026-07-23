@@ -25,4 +25,9 @@ class Course extends Model
     {
         return $this->hasOne(Level::class);
     }
+
+    public function students()
+    {
+        return $this->belongsToMany(Student::class, 'student_course', 'course_id', 'student_id');
+    }
 }
