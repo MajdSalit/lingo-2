@@ -1,0 +1,62 @@
+<?php
+namespace App\Services;
+
+use App\Interfaces\HomePageServiceInterface;
+use App\Models\Course;
+use App\Models\Employee;
+use App\Models\Student;
+use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
+use Override;
+
+class HomePageService implements HomePageServiceInterface{
+    #[Override]
+    public function getAdminGetHomePageStats(): array
+    {
+        //1-getting the core stats
+        // (BelongsToBranch scope automatically filters these by the Admin's branch!)
+        $totalStudents=Student::count();
+        $totalCourses=Course::count();
+        // Teachers are Employees linked to the 'Teacher' role (Assuming role_id 3 is Teacher)
+        $totalTeachers = Employee::whereHas('user', function ($query) {
+            $query->where('role_id', 3);
+        })->count();
+
+        //2-student registrations in the last 6 months 
+        $studentRegistrations= $this->getMonthlyStudentRegistrations();
+
+        //constructin the response
+        return [
+            'statistics' => [
+                'total_students' => $totalStudents,
+                'student_increase_percentage' => '+8%', // TODO: Calculate dynamically later
+                'active_courses_count' => $totalCourses,
+                'active_courses_increase' => '+3',      // TODO: Calculate dynamically later
+                'total_teachers' => $totalTeachers,
+                'teachers_increase' => '+2',            // TODO: Calculate dynamically later
+                'total_revenue' => 8450.0,              // TODO: Wire to Financial module later
+                'revenue_increase_percentage' => '+8%'  // TODO: Wire to Financial module later
+            ],
+            'student_registrations' => $studentRegistrations
+        ];
+    }
+
+    private function getMonthlyStudentRegistrations(): array
+    {
+        // This is a senior-level time-series query. 
+        // It groups created_at dates by Month and counts them.
+        $sixMonthsAgo = Carbon::now()->subMonths(5)->startOfMonth();
+
+        $stats = Student::select(
+                DB::raw("DATE_FORMAT(created_at, '%b') as month"), 
+                DB::raw('count(*) as student_count')
+            )
+            ->where('created_at', '>=', $sixMonthsAgo)
+            ->groupBy('month')
+            ->orderByRaw('MIN(created_at) ASC') // Keeps chronological order
+            ->get()
+            ->toArray();
+
+        return $stats;
+    }
+}

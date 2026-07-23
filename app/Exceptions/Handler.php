@@ -36,17 +36,24 @@ class Handler extends ExceptionHandler
         // 1. Check if the request is for our API endpoints
         if ($request->is('api/*')) {
             
-            // 2. Enterprise Security: Only show real internal errors in local development.
-            // In production, give a generic safe message to prevent information leakage.
-            $message = config('app.debug') 
-                ? $e->getMessage() 
-                : 'An unexpected server error occurred.';
-
-            // 3. Return the standard CDC format with a 500 Internal Server Error status code
-            return response()->json([
+            // 2. Base CDC response format
+            $response = [
                 'status' => false,
-                'message' => $message,
-            ], 500);
+                'message' => config('app.debug') 
+                    ? $e->getMessage() 
+                    : 'An unexpected server error occurred.',
+            ];
+
+            // 3. Enterprise Security: Append exact file and line only in local development
+            if (config('app.debug')) {
+                $response['file'] = $e->getFile();
+                $response['line'] = $e->getLine();
+                // If you want the full stack trace, you could also add: 
+                // $response['trace'] = $e->getTrace();
+            }
+
+            // 4. Return the standard CDC format with a 500 Internal Server Error
+            return response()->json($response, 500);
         }
 
         // Let Laravel handle standard web routing errors normally if it's not an API request

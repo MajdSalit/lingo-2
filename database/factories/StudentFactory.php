@@ -19,7 +19,7 @@ class StudentFactory extends Factory
             'user_id' => User::factory(),
             
             // Grab a random branch
-            'branch_id' => Branch::inRandomOrder()->first()->id ?? Branch::factory(),
+            'governorate_id' => Branch::inRandomOrder()->first()->id ?? Branch::factory(),
             
             // Grab a random area for where they live
             'residence_area_id' => Area::inRandomOrder()->first()->id ?? Area::factory(),
