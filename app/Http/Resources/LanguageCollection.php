@@ -29,6 +29,7 @@ class LanguageCollection extends ResourceCollection
                 })->map(function ($course) {
                     // 3. Map the exact fields requested by the CDC
                     return [
+                        'id'             => $course->id,
                         'level'          => $course->level->name ?? '',
                         'duration'       => $course->duration . ' Months',
                         'students count' => $course->students_count,

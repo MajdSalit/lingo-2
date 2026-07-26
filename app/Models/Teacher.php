@@ -24,4 +24,15 @@ class Teacher extends Model
     {
         return $this->hasOne(LessonPlan::class);
     }
+
+    /**
+     * A Teacher can teach Many Courses.
+     */
+    public function courses()
+    {
+        return $this->belongsToMany(Course::class, 'teacher_courses')
+                    ->using(TeacherCourse::class)
+                    ->withPivot('branch_id')
+                    ->withTimestamps();
+    }
 }
