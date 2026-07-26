@@ -51,16 +51,20 @@ class HomePageService implements HomePageServiceInterface{
     private function getMonthlyStudentRegistrations(): array
     {
         // This is a senior-level time-series query. 
-        // It groups created_at dates by Month and counts them.
         $sixMonthsAgo = Carbon::now()->subMonths(5)->startOfMonth();
 
-        $stats = Student::select(
-                DB::raw("DATE_FORMAT(created_at, '%b') as month"), 
-                DB::raw('count(*) as student_count')
+        // 1. Start from Course to trigger the BelongsToBranch global scope automatically!
+        // 2. Join the pivot table to get the actual enrollments.
+        $stats = Course::join('student_course', 'courses.id', '=', 'student_course.course_id')
+            ->select(
+                // CRITICAL: Explicitly specify student_course.created_at so it doesn't 
+                // collide with the courses.created_at column!
+                DB::raw("DATE_FORMAT(student_course.created_at, '%b') as month"), 
+                DB::raw('count(student_course.id) as student_count')
             )
-            ->where('created_at', '>=', $sixMonthsAgo)
+            ->where('student_course.created_at', '>=', $sixMonthsAgo)
             ->groupBy('month')
-            ->orderByRaw('MIN(created_at) ASC') // Keeps chronological order
+            ->orderByRaw('MIN(student_course.created_at) ASC') // Keeps chronological order
             ->get()
             ->toArray();
 
