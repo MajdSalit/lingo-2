@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Interfaces\AdminInterfaces\CourseServiceInterface;
 use app\Interfaces\AdminInterfaces\EmployeeServiceInterface;
 use App\Interfaces\AdminInterfaces\HomePageServiceInterface;
 use App\Interfaces\AdminInterfaces\LanguageServiceInterface;
@@ -9,6 +10,7 @@ use App\Interfaces\AuthServiceInterface;
 use App\Interfaces\SecretaryInterfaces\Student_Management\ISecretaryGetAllStudents;
 use App\Interfaces\SecretaryInterfaces\Student_Management\ISecretaryViewStudentCard;
 use App\Services\AuthService;
+use App\Services\CourseService;
 use App\Services\EmployeeService;
 use App\Services\HomePageService;
 use App\Services\LanguageService;
@@ -29,6 +31,8 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(EmployeeServiceInterface::class, EmployeeService::class);
 
         $this->app->bind(HomePageServiceInterface::class, HomePageService::class);
+
+        $this->app->bind(CourseServiceInterface::class, CourseService::class);
 
         $this->app->bind(LanguageServiceInterface::class, LanguageService::class);
         // Secretary bindings by Komy Abo Fakher.

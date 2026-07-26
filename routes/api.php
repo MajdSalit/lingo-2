@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\EmployeeController;
 use App\Http\Controllers\Api\HomePageController;
 use App\Http\Controllers\Api\LanguageController;
 use App\Http\Controllers\Api\SecretaryController;
+use App\Http\Controllers\CourseController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
@@ -18,6 +19,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/createEmployee', [EmployeeController::class, 'createEmployee']);
     Route::get('/dashboard/admin', [HomePageController::class, 'adminDashboard']);
     Route::get('/getAllLanguages', [LanguageController::class, 'getAllLanguages']);
+    Route::get('/courses/{id}/details', [CourseController::class, 'getCourseDetails']);
 });
 
 

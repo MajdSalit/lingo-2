@@ -30,4 +30,17 @@ class Course extends Model
     {
         return $this->belongsToMany(Student::class, 'student_course', 'course_id', 'student_id');
     }
+
+    /**
+     * A Course can be taught by Many Teachers.
+     */
+    public function teachers()
+    {
+        // 1. Point to the Teacher model
+        // 2. Specify your custom table name ('teacher_courses')
+        return $this->belongsToMany(Teacher::class, 'teacher_courses')
+                    ->using(TeacherCourse::class) // Tell Laravel to use your custom Pivot model!
+                    ->withPivot('branch_id')      // Automatically fetch the branch_id when queried
+                    ->withTimestamps();           // Automatically update created_at/updated_at on the pivot
+    }   
 }
