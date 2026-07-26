@@ -1,21 +1,29 @@
 <?php
+
 namespace App\Services;
 
 use App\Interfaces\AdminInterfaces\LanguageServiceInterface;
-use App\Models\Course;
 use App\Models\Language;
-use App\Models\Level;
 use Illuminate\Database\Eloquent\Collection;
-use Illuminate\Support\Facades\Log;
 use Override;
 
-class LanguageService implements LanguageServiceInterface{
+class LanguageService implements LanguageServiceInterface 
+{
     #[Override]
-    public function getAllLanguages()
+    public function getAllLanguages(): Collection
     {
-        $allLanguages = Language::pluck('name');
-        Log::info($allLanguages);
-
-        return;
-    }
+        // We use withCount() and with() to execute a maximum of 4 highly-optimized 
+        // SQL queries, regardless of whether you have 3 languages or 300.
+        
+        return Language::with([
+            'courses' => function ($query) {
+                // For every course attached to these languages, eager load 
+                // the specific level object (to get 'A1', 'B1') and count the students.
+                $query->with('level')
+                      ->withCount('students'); // Assumes a 'students' relation on the Course model
+            }
+        ])
+        ->withCount(['levels', 'courses']) // Automatically binds 'levels_count' and 'courses_count' to the Language model
+        ->get();
+    }   
 }

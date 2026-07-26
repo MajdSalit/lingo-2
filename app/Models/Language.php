@@ -9,8 +9,17 @@ class Language extends Model
 {
     use HasFactory;
 
-    public function course()
+    public function courses()
     {
-        return $this->belongsTo(Course::class);
+        return $this->hasMany(Course::class);
+    }
+
+    public function levels()
+    {
+        // Eloquent treats 'courses' as a pivot table connecting languages to levels.
+        // We chain ->distinct() so if you have 3 different "English A1" courses, 
+        // it only counts the "A1" level once for the total Levels count.
+        return $this->belongsToMany(Level::class, 'courses', 'language_id', 'level_id')
+                    ->distinct();
     }
 }

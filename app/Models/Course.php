@@ -18,14 +18,14 @@ class Course extends Model
 
     public function language()
     {
-        return $this->hasOne(Language::class);
+        return $this->belongsTo(Language::class);
     }
 
     public function level()
     {
-        return $this->hasOne(Level::class);
+        return $this->belongsTo(Level::class);
     }
-
+    
     public function students()
     {
         return $this->belongsToMany(Student::class, 'student_course', 'course_id', 'student_id');

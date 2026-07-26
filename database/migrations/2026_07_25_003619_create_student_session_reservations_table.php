@@ -11,7 +11,7 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('sessions', function (Blueprint $table) {
+        Schema::create('student_session_reservations', function (Blueprint $table) {
             $table->id();
             $table->foreignId('lesson_plan_id')->constrained('lesson_plans')->cascadeOnDelete();
             $table->foreignId('student_course_id')->constrained('student_course')->cascadeOnDelete();
@@ -19,9 +19,10 @@ return new class extends Migration
             $table->boolean('dual_session')->default(0);
             $table->boolean('is_fixed')->default(0);
             $table->enum('session_type', ['virtual', 'on-site']);
-            $table->enum('attendend', ['attended', 'absent', 'canclled']);
+            $table->enum('attendend', ['attended', 'absent', 'cancelled']);
             $table->text('session_content')->nullable();
             $table->timestamps();
+
         });
     }
 
@@ -30,6 +31,6 @@ return new class extends Migration
      */
     public function down(): void
     {
-        Schema::dropIfExists('sessions');
+        Schema::dropIfExists('student_session_reservations');
     }
 };

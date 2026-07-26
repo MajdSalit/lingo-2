@@ -2,13 +2,12 @@
 
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\EmployeeController;
-use App\Http\Controllers\Api\SecretaryController;
-use App\Http\Controllers\Api\StudentController;
 use App\Http\Controllers\Api\HomePageController;
-use App\Http\Controllers\LanguageController;
-use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\Api\LanguageController;
+use App\Http\Controllers\Api\SecretaryController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Route;
 
 // Public Route (No auth required to hit this)
 Route::post('/login', [AuthController::class, 'login']);

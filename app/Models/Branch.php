@@ -22,4 +22,9 @@ class Branch extends Model
         return $this->hasMany(LessonPlan::class);
     }
 
+    public function MonthlyTeaacherQuota()
+    {
+        return $this->hasMany(MonthlyTeacherQuota::class);
+    }
+
 }
