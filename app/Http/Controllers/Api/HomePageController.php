@@ -2,7 +2,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Interfaces\HomePageServiceInterface;
+use App\Interfaces\AdminInterfaces\HomePageServiceInterface;
 use Illuminate\Http\JsonResponse;
 
 class HomePageController extends Controller
