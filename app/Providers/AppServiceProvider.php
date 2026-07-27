@@ -2,6 +2,9 @@
 
 namespace App\Providers;
 
+
+use App\Decorators\CourseService\CachedCourseService;
+use App\Decorators\CourseService\LoggedCourseService;
 use App\Interfaces\AdminInterfaces\CourseServiceInterface;
 use app\Interfaces\AdminInterfaces\EmployeeServiceInterface;
 use App\Interfaces\AdminInterfaces\HomePageServiceInterface;
@@ -31,9 +34,20 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(EmployeeServiceInterface::class, EmployeeService::class);
 
         $this->app->bind(HomePageServiceInterface::class, HomePageService::class);
-
-        $this->app->bind(CourseServiceInterface::class, CourseService::class);
-
+        // When a Controller asks for CourseServiceInterface, assemble the AOP pipeline!
+        $this->app->bind(CourseServiceInterface::class, function ($app) {
+            
+            // 1. Instantiate the absolute core (The Database logic)
+            $baseService = $app->make(CourseService::class);
+            
+            // 2. Wrap it in the Caching Aspect
+            $cachedService = new CachedCourseService($baseService);
+            
+            // 3. Wrap the Caching Aspect in the Logging Aspect
+            // The Controller will receive THIS outer layer.
+            return new LoggedCourseService($cachedService);
+            
+        });
         $this->app->bind(LanguageServiceInterface::class, LanguageService::class);
         // Secretary bindings by Komy Abo Fakher.
         $this->app->bind(ISecretaryGetAllStudents::class, SecretaryGetAllStudentsService::class);
@@ -46,3 +60,18 @@ class AppServiceProvider extends ServiceProvider
         //
     }
 }
+/*       
+        $this->app->bind(CourseServiceInterface::class, function ($app) {
+            
+            // 1. Instantiate the absolute core (The Database logic)
+            $baseService = $app->make(CourseService::class);
+            
+            // 2. Wrap it in the Caching Aspect
+            $cachedService = new CachedCourseService($baseService);
+            
+            // 3. Wrap the Caching Aspect in the Logging Aspect
+            // The Controller will receive THIS outer layer.
+            return new LoggedCourseService($cachedService);
+            
+        });
+*/

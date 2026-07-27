@@ -4,7 +4,9 @@ namespace App\Services;
 
 use App\Interfaces\AdminInterfaces\LanguageServiceInterface;
 use App\Models\Language;
+use Exception;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\QueryException;
 use Override;
 
 class LanguageService implements LanguageServiceInterface 
@@ -26,4 +28,39 @@ class LanguageService implements LanguageServiceInterface
         ->withCount(['levels', 'courses']) // Automatically binds 'levels_count' and 'courses_count' to the Language model
         ->get();
     }   
+
+    #[Override]
+    public function createLanguage(array $data): Language
+    {
+        // Mass assignment (safely guarded by $fillable in the Model)
+        return Language::create($data);
+    }
+
+    #[Override]
+    public function deleteLanguage(int $id): bool
+    {
+        $language = Language::findOrFail($id);
+
+        try {
+            $language->delete();
+            return true;
+        } catch (QueryException $e) {
+            // Error 23000 is MySQL's code for a Foreign Key Constraint Violation
+            if ($e->getCode() === '23000') {
+                throw new Exception("Cannot delete this language because there are active courses attached to it.");
+            }
+            throw $e; // If it's a different database error, throw it normally
+        }
+    }
+
+    #[Override]
+    public function getLanguageCourses(int $id): Collection
+    {
+        // Fetch the language and eagerly load its courses, including their levels 
+        // to prevent the N+1 database trap.
+        $language = Language::with(['courses.level'])->findOrFail($id);
+        
+        return $language->courses;
+    }
+
 }

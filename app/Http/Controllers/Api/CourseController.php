@@ -1,14 +1,16 @@
 <?php
 
-namespace App\Http\Controllers;
+namespace App\Http\Controllers\Api;
 
-use App\Services\CourseService;
+
+use App\Http\Controllers\Controller;
 use App\Http\Resources\CourseDetailsResource;
+use App\Interfaces\AdminInterfaces\CourseServiceInterface;
 use Illuminate\Http\JsonResponse;
 
 class CourseController extends Controller
 {
-    public function __construct(private CourseService $courseService) {}
+    public function __construct(private CourseServiceInterface $courseService) {}
 
     public function getCourseDetails(int $id): JsonResponse
     {
@@ -22,4 +24,5 @@ class CourseController extends Controller
             'data' => new CourseDetailsResource($course)
         ]);
     }
+    
 }
