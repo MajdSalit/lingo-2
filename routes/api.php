@@ -1,11 +1,11 @@
 <?php
 
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\CourseController;
 use App\Http\Controllers\Api\EmployeeController;
 use App\Http\Controllers\Api\HomePageController;
 use App\Http\Controllers\Api\LanguageController;
 use App\Http\Controllers\Api\SecretaryController;
-use App\Http\Controllers\CourseController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
@@ -19,6 +19,16 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/createEmployee', [EmployeeController::class, 'createEmployee']);
     Route::get('/dashboard/admin', [HomePageController::class, 'adminDashboard']);
     Route::get('/getAllLanguages', [LanguageController::class, 'getAllLanguages']);
+    
+    // 1. Add Language
+    Route::post('/languages', [LanguageController::class, 'store']);
+
+    // 2. Delete Language
+    Route::delete('/languages/{id}', [LanguageController::class, 'destroy']);
+
+    // 3. Get Courses for a specific Language
+    Route::get('/languages/{id}/courses', [LanguageController::class, 'courses']);
+
     Route::get('/courses/{id}/details', [CourseController::class, 'getCourseDetails']);
 });
 
