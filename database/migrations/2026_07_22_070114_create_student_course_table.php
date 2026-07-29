@@ -17,6 +17,7 @@ return new class extends Migration
             $table->foreignId('course_id')->constrained()->cascadeOnDelete();
             // $table->foreignId('branch_id')->constrained('branches')->cascadeOnDelete();
             $table->date('start-date');
+            $table->boolean('ended')->default(false);
             $table->float('paid');
             $table->float('total_price');
             $table->timestamps();

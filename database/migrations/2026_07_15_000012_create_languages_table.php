@@ -14,6 +14,8 @@ return new class extends Migration
         Schema::create('languages', function (Blueprint $table) {
             $table->id();
             $table->string('name')->unique(); // e.g., 'English', 'French'
+            $table->integer('levels_number')->default(0);
+            $table->integer('courses_number')->default(0);
             $table->timestamps();
         });
     }

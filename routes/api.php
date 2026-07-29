@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\EmployeeController;
 use App\Http\Controllers\Api\HomePageController;
 use App\Http\Controllers\Api\LanguageController;
 use App\Http\Controllers\Api\SecretaryController;
+use App\Http\Controllers\Api\StudentController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
@@ -30,6 +31,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/languages/{id}/courses', [LanguageController::class, 'courses']);
 
     Route::get('/courses/{id}/details', [CourseController::class, 'getCourseDetails']);
+    //getting all the students
+    Route::get('/students', [StudentController::class, 'index']);
 });
 
 

@@ -16,6 +16,8 @@ class StoreLanguageRequest extends FormRequest
         return [
             // Must be a string, max 255 chars, and completely unique in the 'languages' table
             'name' => 'required|string|max:255|unique:languages,name',
+            'levels_number' => 'required|Integer',
+            'courses_number' => 'required|Integer',
         ];
     }
 }
