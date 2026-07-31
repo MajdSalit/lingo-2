@@ -30,7 +30,15 @@ class Student extends Model
     {
         return $this->belongsToMany(Course::class, 'student_course', 'student_id', 'course_id')
                     // REQUIRED: Tell Eloquent to fetch the 'ended' flag from the pivot table!
-                    ->withPivot('ended', 'paid', 'total_price') 
+                    ->withPivot('ended', 'paid', 'total_price','total_attended_sessions','start_date') 
                     ->withTimestamps();
+    }
+
+    public function notes(){
+        return $this->hasMany(AdminStudentNote::class);
+    }
+
+    public function blacklist(){
+        return $this->hasMany(StudentBlacklist::class);
     }
 }

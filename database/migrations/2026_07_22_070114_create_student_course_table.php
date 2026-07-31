@@ -16,10 +16,11 @@ return new class extends Migration
             $table->foreignId('student_id')->constrained()->cascadeOnDelete();
             $table->foreignId('course_id')->constrained()->cascadeOnDelete();
             // $table->foreignId('branch_id')->constrained('branches')->cascadeOnDelete();
-            $table->date('start-date');
+            $table->date('start_date');
             $table->boolean('ended')->default(false);
             $table->float('paid');
             $table->float('total_price');
+            $table->integer('total_attended_sessions')->default(0);
             $table->timestamps();
         });
     }
@@ -29,6 +30,6 @@ return new class extends Migration
      */
     public function down(): void
     {
-        Schema::dropIfExists('_student_course');
+        Schema::dropIfExists('student_course');
     }
 };

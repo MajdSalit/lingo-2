@@ -20,7 +20,7 @@ public function up(): void
         $table->foreignId('language_id')->constrained('languages')->restrictOnDelete();
         $table->foreignId('level_id')->constrained('levels')->restrictOnDelete();
         
-        // The rest of your data
+        // The rest of your data    
         $table->text('description')->nullable();
         $table->unsignedBigInteger('price_in_dollar');
         $table->unsignedBigInteger('price_in_new_syp');
