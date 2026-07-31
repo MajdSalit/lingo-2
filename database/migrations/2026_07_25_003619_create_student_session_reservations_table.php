@@ -19,7 +19,7 @@ return new class extends Migration
             $table->boolean('dual_session')->default(0);
             $table->boolean('is_fixed')->default(0);
             $table->enum('session_type', ['virtual', 'on-site']);
-            $table->enum('attendend', ['attended', 'absent', 'cancelled']);
+            $table->enum('attended', ['attended', 'absent', 'cancelled']);
             $table->text('session_content')->nullable();
             $table->timestamps();
 

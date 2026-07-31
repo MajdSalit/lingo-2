@@ -13,7 +13,7 @@ class User extends Authenticatable
     use HasApiTokens, HasFactory, Notifiable, SoftDeletes; // Added SoftDeletes
 
     protected $fillable = [
-        'role_id', 'email', 'firstname', 'lastname', 
+        'email', 'firstname', 'lastname', 
         'username','middle_name', 'phone_number', 'password', 'is_active', 
         'profile_image'
     ];

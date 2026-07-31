@@ -1,5 +1,7 @@
 <?php
-namespace app\Interfaces\AdminInterfaces;
+namespace App\Interfaces\AdminInterfaces;
+use Illuminate\Database\Eloquent\Collection;
+
 interface EmployeeServiceInterface
 {
     /**
@@ -10,4 +12,5 @@ interface EmployeeServiceInterface
      * @throws \Exception
      */
     public function createEmployee(array $data): bool;
+    public function getAllStaff(): Collection;
 }

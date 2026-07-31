@@ -4,16 +4,15 @@ namespace App\Traits;
 
 use App\Models\Branch;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Facades\Log;
-
 /**
  * @method static void addGlobalScope(string $identifier, \Closure $scope)
  * @method \Illuminate\Database\Eloquent\Relations\BelongsTo belongsTo(string $related, string $foreignKey = null, string $ownerKey = null, string $relation = null)
  * @mixin \Illuminate\Database\Eloquent\Model
  */
+
 trait BelongsToBranch
 {
-protected static function bootBelongsToBranch()
+    protected static function bootBelongsToBranch()
     {
         static::addGlobalScope('branch', function (Builder $builder) {
             
@@ -21,25 +20,27 @@ protected static function bootBelongsToBranch()
                 /** @var \App\Models\User $user */
                 $user = auth()->user();
 
-                // 1. Break the infinite loop and prevent N+1 DB queries.
-                // Check if we have already loaded the employee into this request's memory.
+                // 1. Defensively check if the relation is in RAM
                 if (! $user->relationLoaded('employee')) {
                     
-                    // 2. Fetch the employee, but explicitly disable global scopes 
-                    // on this specific query so it doesn't trigger itself again!
-                    $employee = $user->employee()->withoutGlobalScopes()->first();
+                    // 2. Query strictly using the method (), bypassing magic properties
+                    $employeeProfile = $user->employee()->withoutGlobalScopes()->first();
                     
-                    // 3. Cache the result directly into the User object's RAM.
-                    $user->setRelation('employee', $employee);
+                    // 3. Cache it in the model's relation array
+                    $user->setRelation('employee', $employeeProfile);
                 }
 
-                // 4. Safely read from RAM (no database queries, no magic methods)
-                if ($user->employee) {
-                    $builder->where('branch_id', $user->employee->branch_id);
+                // 4. Safely read from the relation array strictly (NO magic $user->employee call)
+                $employee = $user->getRelationValue('employee');
+
+                // 5. Apply the scope
+                if ($employee) {
+                    $builder->where('branch_id', $employee->branch_id);
                 }
             }
         });
     }
+
     public function branch()
     {
         return $this->belongsTo(Branch::class);

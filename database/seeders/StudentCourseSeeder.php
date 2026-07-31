@@ -25,7 +25,7 @@ class StudentCourseSeeder extends Seeder
                 $student_courses[] = [
                     'student_id' => $enrolledStudent,
                     'course_id' => $course,
-                    'start-date' => now(),
+                    'start_date' => now(),
                     'paid' => rand(100.0, 1000.0),
                     'total_price' => rand(1000.0, 10000.0),
                     'created_at' => now(),

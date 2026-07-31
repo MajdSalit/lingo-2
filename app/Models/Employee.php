@@ -28,4 +28,11 @@ class Employee extends Model
         return $this->hasMany(MonthlyTeacherQuota::class);
     }
 
+    public function adminStudentNote(){
+        return $this->hasMany(AdminStudentNote::class);
+    }
+
+        public function blacklist(){
+        return $this->hasMany(StudentBlacklist::class);
+    }
 }

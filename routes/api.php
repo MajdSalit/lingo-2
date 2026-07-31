@@ -32,7 +32,16 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::get('/courses/{id}/details', [CourseController::class, 'getCourseDetails']);
     //getting all the students
-    Route::get('/students', [StudentController::class, 'index']);
+    Route::get('/getAllStudent', [StudentController::class, 'getAllStudent']);
+
+    Route::get('/getStudentDetails/{id}', [StudentController::class, 'getStudentDetails']);
+
+    Route::post('/blacklistStudent/{id}', [StudentController::class, 'blacklist']);
+
+    // Add this with your other student-specific POST routes
+    Route::post('/students/{id}/notes', [StudentController::class, 'storeNote']);
+
+    Route::get('/getAllStaff', [EmployeeController::class, 'getAllStaff']);
 });
 
 

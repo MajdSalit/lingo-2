@@ -2,13 +2,14 @@
 
 namespace App\Services;
 
-use App\Interfaces\EmployeeServiceInterface;
-use App\Models\User;
+use App\Interfaces\AdminInterfaces\EmployeeServiceInterface;
 use App\Models\Employee;
+use App\Models\User;
+use Exception;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Auth;
-use Exception;
 use Override;
 
 class EmployeeService implements EmployeeServiceInterface{
@@ -45,5 +46,11 @@ class EmployeeService implements EmployeeServiceInterface{
         });
 
         return true;
+    }
+
+    public function getAllStaff(): Collection
+    {
+        // The BelongsToBranch trait automatically adds "WHERE branch_id = ?"
+        return Employee::with(['user.roles'])->get();
     }
 }
