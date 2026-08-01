@@ -12,7 +12,7 @@ class Course extends Model
 {
     use HasFactory, SoftDeletes, BelongsToBranch;
 
-    protected $fillable = ['level', 'language', 'price', 'duration', 'session_count', 'contract', 'price_in_new_syp'];
+    protected $fillable = ['level', 'language', 'price', 'duration', 'session_count', 'contract', 'price_in_new_syp','branch_id'];
 
     protected $casts = ['level' => CourseLevel::class];
 
@@ -25,10 +25,11 @@ class Course extends Model
     {
         return $this->belongsTo(Level::class);
     }
-    
-    public function students()
-    {
-        return $this->belongsToMany(Student::class, 'student_course', 'course_id', 'student_id');
+    public function students() {
+        return $this->belongsToMany(Student::class, 'student_course', 'course_id', 'student_id')
+                ->using(StudentCourse::class)
+                ->withPivot('ended', 'paid', 'total_price', 'total_attended_sessions')
+                ->withTimestamps();
     }
 
     /**

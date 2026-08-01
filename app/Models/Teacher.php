@@ -12,7 +12,8 @@ class Teacher extends Model
     use HasFactory, SoftDeletes, BelongsToBranch;
 
     protected $fillable = [
-        'employee_id'
+        'employee_id',
+        'branch_id'
     ];
 
     public function employee()
@@ -22,7 +23,7 @@ class Teacher extends Model
 
     public function lessonPlan()
     {
-        return $this->hasOne(LessonPlan::class);
+        return $this->hasMany(LessonPlan::class);
     }
 
     /**
@@ -34,5 +35,10 @@ class Teacher extends Model
                     ->using(TeacherCourse::class)
                     ->withPivot('branch_id')
                     ->withTimestamps();
+    }
+
+    public function sessionPrices()
+    {   
+    return $this->hasMany(TeacherSessionPrice::class);
     }
 }

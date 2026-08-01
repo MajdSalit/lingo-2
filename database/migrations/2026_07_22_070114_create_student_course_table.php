@@ -15,6 +15,7 @@ return new class extends Migration
             $table->id();
             $table->foreignId('student_id')->constrained()->cascadeOnDelete();
             $table->foreignId('course_id')->constrained()->cascadeOnDelete();
+            $table->foreignId('branch_id')->constrained('branches')->cascadeOnDelete();
             // $table->foreignId('branch_id')->constrained('branches')->cascadeOnDelete();
             $table->date('start_date');
             $table->boolean('ended')->default(false);

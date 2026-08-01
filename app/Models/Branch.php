@@ -27,4 +27,9 @@ class Branch extends Model
         return $this->hasMany(MonthlyTeacherQuota::class);
     }
 
+    public function operatingHours()
+    {
+        return $this->hasMany(OperatingHour::class);
+    }
+
 }

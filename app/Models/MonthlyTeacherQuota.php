@@ -18,7 +18,7 @@ class MonthlyTeacherQuota extends Model
 
     //making hte teacher table
     public function employee(){
-        return $this->belongsTo(Employee::class);
+        return $this->belongsTo(Teacher::class);
     }
 
     public function branch(){

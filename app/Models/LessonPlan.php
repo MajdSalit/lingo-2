@@ -20,6 +20,6 @@ class LessonPlan extends Model
 
     public function sessions()
     {
-        return $this->hasMany(Session::class);
+        return $this->hasMany(StudentSessionReservation::class);
     }
 }
