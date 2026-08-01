@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Student extends Model
 {
-    use HasFactory, SoftDeletes;
+    use HasFactory, SoftDeletes,BelongsToBranch;
 
     protected $fillable = ['user_id', 'residence_area_id'];
 
@@ -28,7 +28,7 @@ class Student extends Model
 
 public function courses()
     {
-        return $this->belongsToMany(Course::class, 'student_course', 'student_id', 'course_id')
+        return $this->belongsToMany(Course::class, 'student_course', 'student_id', 'course_id', 'branch_id')
                     // 👇 TELL ELOQUENT TO USE OUR NEW PIVOT MODEL
                     ->using(StudentCourse::class) 
                     ->withPivot('ended', 'paid', 'total_price','total_attended_sessions') 
