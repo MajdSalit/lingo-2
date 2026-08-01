@@ -4,7 +4,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
-class Session extends Model
+class StudentSessionReservation extends Model
 {
     use HasFactory;
     protected $fillable = [
@@ -25,4 +25,10 @@ class Session extends Model
     {
         return $this->belongsTo(LessonPlan::class);
     }
+
+    public function reservationFine()
+    {
+        return $this->hasOne(ReservationFine::class);
+    }
+
 }

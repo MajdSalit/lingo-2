@@ -11,7 +11,7 @@ class Employee extends Model
 {
     use HasFactory, SoftDeletes, BelongsToBranch;
 
-    protected $fillable = ['user_id', 'job_title'];
+    protected $fillable = ['user_id', 'job_title','branch_id'];
 
     public function teacher()
     {
@@ -23,7 +23,7 @@ class Employee extends Model
         return $this->belongsTo(User::class);
     }
 
-        public function MonthlyTeaacherQuota()
+        public function monthlyTeacherQuotas()
     {
         return $this->hasMany(MonthlyTeacherQuota::class);
     }

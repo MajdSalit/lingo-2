@@ -1,0 +1,47 @@
+<?php
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
+
+class Announcement extends Model
+{
+    use HasFactory, SoftDeletes;
+
+    protected $fillable = [
+        'branch_id',
+        'admin_id',
+        'title',
+        'description',
+        'action_payload',
+    ];
+
+    protected $casts = [
+        // Automatically cast the JSON column to a PHP array
+        'action_payload' => 'array',
+    ];
+
+    /**
+     * Relationship: The branch this announcement belongs to (if not global)
+     */
+    public function branch()
+    {
+        return $this->belongsTo(Branch::class);
+    }
+
+    /**
+     * Relationship: The admin user who created the announcement
+     */
+    public function admin()
+    {
+        return $this->belongsTo(Employee::class, 'admin_id');
+    }
+
+        public function multimedia()
+    {
+        return $this->hasMany(AnnouncmentsMultimedia::class, 'announcment_id');
+    }    
+}
+
+

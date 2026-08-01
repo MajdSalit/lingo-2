@@ -26,11 +26,12 @@ class Student extends Model
         return $this->belongsTo(Area::class, 'residence_area_id');
     }
 
-    public function courses()
+public function courses()
     {
         return $this->belongsToMany(Course::class, 'student_course', 'student_id', 'course_id')
-                    // REQUIRED: Tell Eloquent to fetch the 'ended' flag from the pivot table!
-                    ->withPivot('ended', 'paid', 'total_price','total_attended_sessions','start_date') 
+                    // 👇 TELL ELOQUENT TO USE OUR NEW PIVOT MODEL
+                    ->using(StudentCourse::class) 
+                    ->withPivot('ended', 'paid', 'total_price','total_attended_sessions') 
                     ->withTimestamps();
     }
 
