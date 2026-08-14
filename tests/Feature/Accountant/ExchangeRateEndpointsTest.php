@@ -75,4 +75,45 @@ class ExchangeRateEndpointsTest extends TestCase
             ->assertJsonPath('data.0.syp_new_rate', 15200)
             ->assertJsonPath('pagination.total_items', 2);
     }
+
+    public function test_updating_the_rate_busts_the_current_rate_cache(): void
+    {
+        ExchangeRate::create(['syp_new_rate' => 15000, 'notes' => 'opening']);
+
+        // Warm the `exchange_rate_current` cache key.
+        $this->getJson('/api/accountant/settings/exchange-rates')
+            ->assertOk()
+            ->assertJsonPath('data.syp_new_rate', 15000);
+
+        $this->putJson('/api/accountant/settings/exchange-rates', [
+            'syp_new_rate' => 15200, 'notes' => 'market',
+        ])->assertOk();
+
+        // Without CachedExchangeRateService::update() calling Cache::forget(), this
+        // would still return the stale 15000 warmed by the first GET above.
+        $this->getJson('/api/accountant/settings/exchange-rates')
+            ->assertOk()
+            ->assertJsonPath('data.syp_new_rate', 15200);
+    }
+
+    public function test_updating_the_rate_busts_the_history_cache(): void
+    {
+        ExchangeRate::create(['syp_new_rate' => 15000]);
+
+        // Warm the versioned `exchange_rates_v{n}_page_{p}_{perPage}` cache key.
+        $this->getJson('/api/accountant/settings/exchange-rates/history')
+            ->assertOk()
+            ->assertJsonCount(1, 'data');
+
+        $this->putJson('/api/accountant/settings/exchange-rates', [
+            'syp_new_rate' => 15200, 'notes' => 'market',
+        ])->assertOk();
+
+        // Without the add()-then-increment() version bump in update(), this would
+        // still resolve to the same cache key and return the stale 1-row page.
+        $this->getJson('/api/accountant/settings/exchange-rates/history')
+            ->assertOk()
+            ->assertJsonCount(2, 'data')
+            ->assertJsonPath('data.0.syp_new_rate', 15200);
+    }
 }

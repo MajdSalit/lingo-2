@@ -26,9 +26,9 @@ class CachedExchangeRateService implements ExchangeRateServiceInterface
     {
         $result = $this->innerService->update($data, $employeeId);
 
-        Cache::forget('exchange_rate_current');           // single object: one key to drop
-        Cache::add('exchange_rates_version', 1);          // increment on a missing key lands
-        Cache::increment('exchange_rates_version');       // on 1, which equals the read default
+        Cache::forget('exchange_rate_current');            // single object: one key to drop
+        Cache::add('exchange_rates_version', 1, 3600);     // increment on a missing key lands
+        Cache::increment('exchange_rates_version');        // on 1, which equals the read default
 
         return $result;
     }
