@@ -25,8 +25,12 @@ class StudentDuesResource extends JsonResource
             'language' => $this->course?->language?->name,
             'level' => $this->course?->level?->name,
             'course_name' => $this->course?->course_name,
-            'total_fee_syp_new' => (float) $this->total_price,
-            'paid_amount_syp_new' => (float) $this->paid,
+            // total_charged and paid_total, not total_price and paid: since Task 6b a
+            // fine is its own receivable rather than an inflation of total_price, and
+            // these two derived attributes fold the fines back in so that
+            // total - paid == remaining_amount still holds on the wire.
+            'total_fee_syp_new' => (float) $this->total_charged,
+            'paid_amount_syp_new' => (float) $this->paid_total,
             'remaining_amount_syp_new' => (float) $this->remaining_amount,
             'payment_status' => $this->payment_status,
             'due_date' => $this->due_date?->toDateString(),

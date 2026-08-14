@@ -1,0 +1,342 @@
+<?php
+
+namespace Tests\Unit\Services\Accountant;
+
+use App\Enums\TreasuryCategory;
+use App\Models\Branch;
+use App\Models\Course;
+use App\Models\Employee;
+use App\Models\ExchangeRate;
+use App\Models\MainTreasury;
+use App\Models\MainTreasuryLog;
+use App\Models\Student;
+use App\Models\StudentCourse;
+use App\Models\StudentFine;
+use App\Services\Accountant\ExchangeRateService;
+use App\Services\Accountant\StudentFinanceService;
+use App\Services\Accountant\TreasuryService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Tests\TestCase;
+
+/**
+ * Task 6b: a fine is its own receivable, cash is allocated across fines before the fee,
+ * and collecting fine cash pays the cashier a commission.
+ */
+class StudentFineAllocationTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private Branch $branch;
+
+    private Employee $employee;
+
+    private Student $student;
+
+    private StudentCourse $enrolment;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->branch = Branch::factory()->create(['require_100_dollar_serial' => false]);
+        $this->employee = Employee::factory()->create(['branch_id' => $this->branch->id]);
+        MainTreasury::withoutGlobalScopes()->create([
+            'branch_id' => $this->branch->id, 'employee_id' => $this->employee->id,
+            'name' => 'Main drawer', 'balance' => 0,
+        ]);
+        ExchangeRate::create(['syp_new_rate' => 15000]);
+
+        $this->student = Student::factory()->create();
+        $this->enrolment = StudentCourse::withoutGlobalScopes()->create([
+            'student_id' => $this->student->id,
+            'course_id' => Course::factory()->create(['branch_id' => $this->branch->id])->id,
+            'branch_id' => $this->branch->id, 'start_date' => now()->toDateString(),
+            'paid' => 0, 'total_price' => 6750000,
+        ]);
+    }
+
+    private function service(): StudentFinanceService
+    {
+        $rates = new ExchangeRateService;
+
+        return new StudentFinanceService(new TreasuryService($rates), $rates);
+    }
+
+    /** RefreshDatabase runs no seeders, so the rule the commission looks up is made here. */
+    private function commissionRule(string $type = 'percentage', float $value = 5.00): int
+    {
+        return DB::table('commission_rules')->insertGetId([
+            'name' => 'Fine collection commission', 'trigger_action' => 'fine.collected',
+            'calculation_type' => $type, 'default_value' => $value,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+    }
+
+    private function levy(float $amount = 375000, string $reason = 'Late book return'): void
+    {
+        $this->service()->adjust($this->student->id, $this->branch->id, $this->employee->id,
+            ['type' => 'fine', 'amount_syp_new' => $amount, 'reason' => $reason]);
+    }
+
+    public function test_a_fine_becomes_its_own_record_and_leaves_the_course_fee_alone(): void
+    {
+        $this->levy();
+
+        $fine = StudentFine::withoutGlobalScope('branch')->firstOrFail();
+
+        $this->assertSame($this->enrolment->id, (int) $fine->student_course_id);
+        $this->assertSame(375000.0, (float) $fine->amount);
+        $this->assertSame(0.0, (float) $fine->paid_amount);
+        $this->assertSame($this->employee->id, (int) $fine->issued_by);
+        $this->assertSame('Late book return', $fine->reason);
+
+        // The levy voucher is the audit trail, and the fine points at it.
+        $log = MainTreasuryLog::withoutGlobalScope('branch')->findOrFail($fine->treasury_log_id);
+        $this->assertSame(0.0, (float) $log->amount);
+        $this->assertSame(TreasuryCategory::FINES->value, $log->category);
+
+        // THE POINT OF THE TASK: the course fee is untouched, so fee and fine stay
+        // distinguishable and the fine part of a later payment is identifiable.
+        $this->assertSame(6750000.0, (float) $this->enrolment->fresh()->total_price);
+    }
+
+    public function test_a_payment_settles_the_fine_first_and_writes_a_voucher_per_part(): void
+    {
+        $this->levy();
+
+        $this->service()->recordPayment($this->student->id, $this->branch->id, $this->employee->id,
+            ['paid_syp_new' => 500000, 'paid_usd' => 0]);
+
+        $logs = MainTreasuryLog::withoutGlobalScope('branch')->where('amount', '>', 0)->get();
+        $this->assertCount(2, $logs);
+
+        $fineLog = $logs->firstWhere('category', TreasuryCategory::FINES->value);
+        $feeLog = $logs->firstWhere('category', TreasuryCategory::COURSE_FEES->value);
+
+        $this->assertSame(375000.0, (float) $fineLog->amount);
+        $this->assertSame(125000.0, (float) $feeLog->amount);
+
+        // The fine is settled and only the remainder credited the course fee.
+        $this->assertSame(375000.0, (float) StudentFine::withoutGlobalScope('branch')->first()->paid_amount);
+        $this->assertSame(125000.0, (float) $this->enrolment->fresh()->paid);
+    }
+
+    public function test_a_fine_only_payment_writes_no_zero_amount_fee_voucher(): void
+    {
+        $this->levy();
+
+        $this->service()->recordPayment($this->student->id, $this->branch->id, $this->employee->id,
+            ['paid_syp_new' => 375000, 'paid_usd' => 0]);
+
+        // Two rows in total: the zero-cash levy, and the one collection voucher. No
+        // empty course_fees voucher was written for the part that had no cash.
+        $this->assertSame(2, MainTreasuryLog::withoutGlobalScope('branch')->count());
+        $this->assertSame(0, MainTreasuryLog::withoutGlobalScope('branch')
+            ->where('category', TreasuryCategory::COURSE_FEES->value)->count());
+
+        $this->assertSame(375000.0, (float) StudentFine::withoutGlobalScope('branch')->first()->paid_amount);
+        $this->assertSame(0.0, (float) $this->enrolment->fresh()->paid);
+    }
+
+    public function test_a_usd_tender_is_split_across_both_vouchers_at_the_booked_rate(): void
+    {
+        $this->levy();
+
+        $this->service()->recordPayment($this->student->id, $this->branch->id, $this->employee->id,
+            ['paid_usd' => 100, 'paid_syp_new' => 0, 'banknotes' => [
+                ['serial_number' => 'MB44219873A', 'denomination' => 100],
+            ]]);
+
+        $logs = MainTreasuryLog::withoutGlobalScope('branch')->where('amount', '>', 0)->get();
+        $fineLog = $logs->firstWhere('category', TreasuryCategory::FINES->value);
+        $feeLog = $logs->firstWhere('category', TreasuryCategory::COURSE_FEES->value);
+
+        // $25 covers the 375,000 fine at 15,000; the other $75 is course fee.
+        $this->assertSame(25.0, (float) $fineLog->paid_usd);
+        $this->assertSame(375000.0, (float) $fineLog->amount);
+        $this->assertSame(75.0, (float) $feeLog->paid_usd);
+        $this->assertSame(1125000.0, (float) $feeLog->amount);
+
+        // The legs sum back to exactly what was tendered, so the drawer moved by the
+        // tender and not by a rounded reconstruction of it.
+        $this->assertSame(100.0, (float) $logs->sum('paid_usd'));
+        $this->assertSame(1500000.0, (float) MainTreasury::withoutGlobalScopes()->first()->balance);
+
+        // A physical note cannot be split, so its serial sits on one voucher.
+        $this->assertDatabaseHas('usd_banknote_serials', [
+            'treasury_log_id' => $feeLog->id, 'serial_number' => 'MB44219873A',
+        ]);
+    }
+
+    public function test_the_overpayment_gate_counts_unsettled_fines_as_owed(): void
+    {
+        $this->levy();
+
+        // 6,750,000 fee + 375,000 fine. Before Task 6b the fine lived inside total_price;
+        // now it does not, so a gate reading total_price alone would refuse this.
+        $this->service()->recordPayment($this->student->id, $this->branch->id, $this->employee->id,
+            ['paid_syp_new' => 7125000, 'paid_usd' => 0]);
+
+        $this->assertSame(6750000.0, (float) $this->enrolment->fresh()->paid);
+        $this->assertSame(375000.0, (float) StudentFine::withoutGlobalScope('branch')->first()->paid_amount);
+    }
+
+    public function test_the_commission_lands_in_the_ledger_at_the_default_rate(): void
+    {
+        $this->commissionRule();
+        $this->levy();
+
+        $this->service()->recordPayment($this->student->id, $this->branch->id, $this->employee->id,
+            ['paid_syp_new' => 500000, 'paid_usd' => 0]);
+
+        $fineLog = MainTreasuryLog::withoutGlobalScope('branch')
+            ->where('category', TreasuryCategory::FINES->value)->where('amount', '>', 0)->firstOrFail();
+
+        // 5% of the FINE part (375,000), not of the 500,000 tendered.
+        $this->assertDatabaseHas('employee_ledgers', [
+            'employee_id' => $this->employee->id,
+            'amount' => 18750.00,
+            'source_type' => 'main_treasury_log',
+            'source_id' => $fineLog->id,
+        ]);
+    }
+
+    public function test_an_employee_override_beats_the_default_rate(): void
+    {
+        $ruleId = $this->commissionRule();
+        DB::table('employee_commission_rule')->insert([
+            'employee_id' => $this->employee->id, 'commission_rule_id' => $ruleId,
+            'override_value' => 10.00, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $this->levy();
+        $this->service()->recordPayment($this->student->id, $this->branch->id, $this->employee->id,
+            ['paid_syp_new' => 375000, 'paid_usd' => 0]);
+
+        // 10% not 5%.
+        $this->assertDatabaseHas('employee_ledgers', ['amount' => 37500.00]);
+        $this->assertDatabaseMissing('employee_ledgers', ['amount' => 18750.00]);
+    }
+
+    public function test_a_flat_rate_rule_pays_its_value_rather_than_a_percentage(): void
+    {
+        $this->commissionRule('flat_rate', 5000.00);
+        $this->levy();
+
+        $this->service()->recordPayment($this->student->id, $this->branch->id, $this->employee->id,
+            ['paid_syp_new' => 375000, 'paid_usd' => 0]);
+
+        $this->assertDatabaseHas('employee_ledgers', ['amount' => 5000.00]);
+    }
+
+    public function test_a_fine_free_payment_pays_no_commission(): void
+    {
+        $this->commissionRule();
+
+        $this->service()->recordPayment($this->student->id, $this->branch->id, $this->employee->id,
+            ['paid_syp_new' => 500000, 'paid_usd' => 0]);
+
+        $this->assertDatabaseCount('employee_ledgers', 0);
+        // And exactly one voucher, under course_fees.
+        $this->assertSame(1, MainTreasuryLog::withoutGlobalScope('branch')->count());
+    }
+
+    public function test_a_missing_commission_rule_does_not_break_the_payment(): void
+    {
+        // No commission_rules row at all — a configuration gap, not a reason to refuse
+        // a student's money.
+        $this->levy();
+
+        $log = $this->service()->recordPayment($this->student->id, $this->branch->id, $this->employee->id,
+            ['paid_syp_new' => 375000, 'paid_usd' => 0]);
+
+        $this->assertSame(375000.0, (float) $log->amount);
+        $this->assertSame(375000.0, (float) StudentFine::withoutGlobalScope('branch')->first()->paid_amount);
+        $this->assertDatabaseCount('employee_ledgers', 0);
+    }
+
+    public function test_cash_spills_from_the_oldest_fine_onto_the_next(): void
+    {
+        $this->levy(100000, 'First');
+        $this->levy(200000, 'Second');
+
+        $this->service()->recordPayment($this->student->id, $this->branch->id, $this->employee->id,
+            ['paid_syp_new' => 250000, 'paid_usd' => 0]);
+
+        $fines = StudentFine::withoutGlobalScope('branch')->orderBy('id')->get();
+
+        // Oldest first: the 100,000 is settled outright, the 200,000 takes the rest.
+        $this->assertSame(100000.0, (float) $fines[0]->paid_amount);
+        $this->assertSame(150000.0, (float) $fines[1]->paid_amount);
+        $this->assertSame(0.0, (float) $this->enrolment->fresh()->paid);
+    }
+
+    public function test_the_dues_list_counts_unsettled_fines_as_outstanding(): void
+    {
+        $this->levy();
+
+        $row = $this->service()->dues([], 15)->items()[0];
+
+        $this->assertSame(7125000.0, (float) $row->total_charged);
+        $this->assertSame(0.0, (float) $row->paid_total);
+        $this->assertSame(7125000.0, (float) $row->remaining_amount);
+        $this->assertSame('unpaid', $row->payment_status);
+    }
+
+    /**
+     * The status filter runs in SQL and the label is computed in PHP. If the two drift,
+     * the list serves rows whose own body contradicts the filter that selected them.
+     */
+    public function test_a_fully_paid_course_with_an_open_fine_is_not_listed_as_paid(): void
+    {
+        $this->levy();
+
+        // The whole course fee, and not a piastre of the fine.
+        $this->service()->recordPayment($this->student->id, $this->branch->id, $this->employee->id,
+            ['paid_syp_new' => 6750000, 'paid_usd' => 0]);
+
+        $row = $this->service()->dues([], 15)->items()[0];
+        $this->assertSame(375000.0, (float) $row->remaining_amount);
+        $this->assertSame('partial', $row->payment_status);
+
+        // SQL agrees with the label at every arm.
+        $this->assertCount(0, $this->service()->dues(['status' => 'paid'], 15)->items());
+        $this->assertCount(1, $this->service()->dues(['status' => 'partial'], 15)->items());
+        $this->assertCount(0, $this->service()->dues(['status' => 'unpaid'], 15)->items());
+    }
+
+    public function test_settling_the_fine_moves_the_row_to_paid(): void
+    {
+        $this->levy();
+
+        $this->service()->recordPayment($this->student->id, $this->branch->id, $this->employee->id,
+            ['paid_syp_new' => 7125000, 'paid_usd' => 0]);
+
+        $this->assertCount(1, $this->service()->dues(['status' => 'paid'], 15)->items());
+        $this->assertSame('paid', $this->service()->dues([], 15)->items()[0]->payment_status);
+    }
+
+    public function test_the_statement_lists_the_levy_once_and_the_collection_once(): void
+    {
+        $this->levy();
+        $this->service()->recordPayment($this->student->id, $this->branch->id, $this->employee->id,
+            ['paid_syp_new' => 500000, 'paid_usd' => 0]);
+
+        $statement = $this->service()->statement($this->student->id);
+        $rows = $statement['transactions'];
+
+        // Opening fee, the levy, then the two collection vouchers.
+        $this->assertSame(['initial_fee', 'fine', 'payment', 'payment'], array_column($rows, 'type'));
+        $this->assertSame(-6750000.0, $rows[0]['amount_syp_new']);
+        $this->assertSame(-375000.0, $rows[1]['amount_syp_new']);
+        $this->assertSame(-7125000.0, $rows[1]['balance_syp_new']);
+
+        // The running balance closes on the true outstanding figure, so the levy is not
+        // double-counted against its own collection.
+        $this->assertSame(-6625000.0, $rows[3]['balance_syp_new']);
+        $this->assertSame(6625000.0, $statement['remaining_balance_syp_new']);
+        $this->assertSame(7125000.0, $statement['total_fee_syp_new']);
+        $this->assertSame(500000.0, $statement['total_paid_syp_new']);
+    }
+}

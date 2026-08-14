@@ -47,6 +47,18 @@ class AccountantSchemaTest extends TestCase
         $this->assertTrue(Schema::hasColumn('branches', 'require_100_dollar_serial'));
     }
 
+    public function test_the_task_6b_tables_exist_with_their_columns(): void
+    {
+        $this->assertTrue(Schema::hasColumns('student_fines', [
+            'branch_id', 'student_course_id', 'treasury_log_id',
+            'amount', 'paid_amount', 'reason', 'issued_by', 'deleted_at',
+        ]));
+
+        $this->assertTrue(Schema::hasColumns('institute_financial_policies', [
+            'branch_id', 'block_unpaid_reservations', 'unpaid_session_allowance',
+        ]));
+    }
+
     public function test_the_advance_status_enum_exposes_its_values(): void
     {
         $this->assertSame(['pending', 'approved', 'rejected'], PayrollAdvanceStatus::values());

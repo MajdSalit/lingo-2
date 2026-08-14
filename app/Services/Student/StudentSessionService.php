@@ -6,8 +6,10 @@ use App\Enums\AttendanceStatus;
 use App\Enums\DayOfWeek;
 use App\Interfaces\Student\StudentSessionServiceInterface;
 use App\Models\Holiday;
+use App\Models\InstituteFinancialPolicy;
 use App\Models\LessonPlan;
 use App\Models\StudentCourse;
+use App\Models\StudentFine;
 use App\Models\StudentSessionReservation;
 use App\Models\Teacher;
 use App\Models\TeacherCourse;
@@ -15,6 +17,7 @@ use App\Models\TeacherWorkHourSchedule;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Override;
 
 class StudentSessionService implements StudentSessionServiceInterface
@@ -147,10 +150,23 @@ class StudentSessionService implements StudentSessionServiceInterface
     public function bookSession(int $studentId, array $data): StudentSessionReservation
     {
         return DB::transaction(function () use ($studentId, $data) {
-            $enrolment = StudentCourse::withoutGlobalScopes()
+            // withoutGlobalScope('branch') rather than withoutGlobalScopes(): strip only
+            // the scope that is actually in the way. The branch scope has to go — a
+            // student's enrolments span branches, and the authenticated user may also
+            // hold an employee row pinned to a different one — but stripping ALL scopes
+            // would also drop any future SoftDeletes scope silently.
+            //
+            // NOTE: the task brief said this already made a soft-deleted enrolment
+            // bookable. It did not. StudentCourse extends Pivot and does NOT use
+            // SoftDeletes; student_course has withdrawn_at and no deleted_at column, so
+            // there was no SoftDeletes scope to strip. The narrowing is correct as
+            // hygiene, not as a bug fix.
+            $enrolment = StudentCourse::withoutGlobalScope('branch')
                 ->where('student_id', $studentId)
                 ->where('course_id', $data['course_id'])
                 ->firstOrFail();
+
+            $this->assertReservationAllowed($enrolment);
 
             $when = Carbon::parse($data['date'].' '.$data['time']);
 
@@ -172,5 +188,59 @@ class StudentSessionService implements StudentSessionServiceInterface
                 'session_content' => null,
             ]);
         });
+    }
+
+    /**
+     * Refuse a new reservation once a student carrying an unpaid balance is already
+     * holding the branch's allowance of upcoming sessions.
+     *
+     * Deliberately permissive at every uncertain edge. No policy row means allow — a
+     * branch nobody has configured must not silently stop taking bookings — and so does
+     * a settled balance, whatever the allowance says.
+     *
+     * Only UPCOMING, still-scheduled reservations count, which makes the restriction
+     * self-clearing: it lifts the moment the student pays, and sessions they have
+     * already sat never accumulate against them.
+     */
+    private function assertReservationAllowed(StudentCourse $enrolment): void
+    {
+        // Branch-scoped read done explicitly: this runs as the STUDENT, whose own
+        // employee row (if any) may point at another branch entirely, so the global
+        // scope would look up the wrong branch's policy or none at all.
+        $policy = InstituteFinancialPolicy::withoutGlobalScope('branch')
+            ->where('branch_id', $enrolment->branch_id)
+            ->first();
+
+        if ($policy === null || ! $policy->block_unpaid_reservations) {
+            return;
+        }
+
+        // Same definition of "outstanding" the accountant's dues list uses: the course
+        // fee still owed, plus every fine not yet settled.
+        $finesOutstanding = (float) StudentFine::withoutGlobalScope('branch')
+            ->where('student_course_id', $enrolment->id)
+            ->whereColumn('paid_amount', '<', 'amount')
+            ->get()
+            ->sum(fn (StudentFine $fine) => $fine->outstanding);
+
+        $outstanding = ((float) $enrolment->total_price - (float) $enrolment->paid) + $finesOutstanding;
+
+        if ($outstanding <= 0) {
+            return;
+        }
+
+        $upcoming = StudentSessionReservation::where('student_course_id', $enrolment->id)
+            ->where('session_date', '>=', now())
+            ->where('attended', AttendanceStatus::SCHEDULED->value)
+            ->count();
+
+        if ($upcoming < $policy->unpaid_session_allowance) {
+            return;
+        }
+
+        throw ValidationException::withMessages([
+            'enrolment' => "You have an outstanding balance of {$outstanding} and are already holding "
+                ."{$upcoming} upcoming sessions. Please settle your balance before booking another.",
+        ]);
     }
 }

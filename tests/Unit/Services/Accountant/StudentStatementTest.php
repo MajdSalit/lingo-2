@@ -103,24 +103,20 @@ class StudentStatementTest extends TestCase
     }
 
     /**
-     * DOCUMENTS CURRENT BEHAVIOUR — it does not endorse it.
+     * WAS a documentation test pinning the defect; Task 6b fixed it, so it is now the
+     * regression cover for the fix.
      *
-     * A fine is modelled as a receivable: it raises student_course.total_price and books
-     * a voucher with both cash legs at zero, so the voucher's `amount` is 0. That is the
-     * right ledger model — no cash crossed the counter — but it leaves fine income
-     * unattributable at BOTH ends of its life:
+     * The hole it recorded: a fine raised student_course.total_price and booked a
+     * voucher with both cash legs at zero, so `amount` was 0 and dailyStats() — which
+     * sums `amount` WHERE category = fines — reported 0 forever. The student's later
+     * payment then went through recordPayment(), which hardcoded category = course_fees,
+     * so the real cash landed in the wrong bucket too. Fine income was unattributable at
+     * both ends of its life.
      *
-     *   1. TreasuryService::dailyStats() reports fine_income_syp_new by summing `amount`
-     *      WHERE category = fines. Every such row is 0, so the figure is structurally
-     *      always 0 and the branch manager's "fines collected today" tile is dead.
-     *   2. When the student later pays the fine, the payment goes through
-     *      recordPayment(), which hardcodes category = course_fees. The cash is real but
-     *      it lands in the wrong bucket, so it is not attributable to fines then either.
-     *
-     * Pinning it here so that whoever fixes the model has a failing test to work against
-     * instead of discovering the hole in a month-end report. See the task-6 report.
+     * Now the levy is a student_fines row and the collection is its own FINES voucher
+     * carrying the cash, so the bucket reports what was actually collected.
      */
-    public function test_fine_income_is_currently_unattributable_in_the_daily_stats(): void
+    public function test_fine_income_reports_the_cash_actually_collected(): void
     {
         $stats = fn () => (new TreasuryService(new ExchangeRateService))
             ->dailyStats($this->branch->id, now()->toDateString());
@@ -128,17 +124,16 @@ class StudentStatementTest extends TestCase
         $this->service()->adjust($this->student->id, $this->branch->id, $this->employee->id,
             ['type' => 'fine', 'amount_syp_new' => 375000, 'reason' => 'Late book return']);
 
-        // A 375,000 fine was just levied, and the fines bucket reports nothing.
+        // Levying is not collecting: no cash has crossed the counter yet.
         $this->assertSame(0.0, $stats()['fine_income_syp_new']);
 
-        // The student now pays exactly that fine, in cash.
+        // The student now pays the fine and part of the course fee in one tender.
         $this->service()->recordPayment($this->student->id, $this->branch->id, $this->employee->id,
-            ['paid_syp_new' => 375000, 'paid_usd' => 0]);
+            ['paid_syp_new' => 500000, 'paid_usd' => 0]);
 
-        // The drawer sees the money, but it is filed under course_fees, so the fines
-        // bucket is STILL empty. Nothing in the system can answer "how much of today's
-        // income was fines?".
-        $this->assertSame(375000.0, $stats()['today_income_syp_new']);
-        $this->assertSame(0.0, $stats()['fine_income_syp_new']);
+        // The whole tender is income, but only the fine part is fine income — the
+        // question "how much of today's income was fines?" is answerable at last.
+        $this->assertSame(500000.0, $stats()['today_income_syp_new']);
+        $this->assertSame(375000.0, $stats()['fine_income_syp_new']);
     }
 }

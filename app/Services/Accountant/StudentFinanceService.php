@@ -8,10 +8,12 @@ use App\Interfaces\Accountant\ExchangeRateServiceInterface;
 use App\Interfaces\Accountant\StudentFinanceServiceInterface;
 use App\Interfaces\Accountant\TreasuryServiceInterface;
 use App\Models\Branch;
+use App\Models\EmployeeLedger;
 use App\Models\MainTreasuryLog;
 use App\Models\Student;
 use App\Models\StudentCertificateRequest;
 use App\Models\StudentCourse;
+use App\Models\StudentFine;
 use App\Models\User;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
@@ -52,10 +54,45 @@ class StudentFinanceService implements StudentFinanceServiceInterface
             });
     }
 
+    /**
+     * Correlated sub-selects over student_fines, as raw SQL rather than a query-builder
+     * subquery, for two reasons.
+     *
+     * First, dues() needs the same expression in BOTH the select list (so the transform
+     * can read it back without an N+1) and the WHERE clause (so the status filter runs
+     * in SQL before paginate(), which is the whole point of the existing design — a
+     * select alias is not referenceable from WHERE in standard SQL). Second, a raw
+     * string carries no bindings, and paginate()'s count query drops select bindings
+     * while keeping the where ones; a bound subquery in the select list would therefore
+     * desynchronise the two.
+     *
+     * No branch predicate: a fine is always written with its enrolment's branch_id, and
+     * the outer query is already branch-scoped by BelongsToBranch, so filtering again
+     * inside the correlated subquery would be redundant. Only deleted_at is honoured —
+     * StudentFine is soft-deleted, and a withdrawn fine is not a receivable.
+     */
+    private const FINE_OUTSTANDING_SQL = '(select coalesce(sum(sf.amount - sf.paid_amount), 0) '
+        .'from student_fines sf where sf.student_course_id = student_course.id and sf.deleted_at is null)';
+
+    private const FINE_PAID_SQL = '(select coalesce(sum(sf.paid_amount), 0) '
+        .'from student_fines sf where sf.student_course_id = student_course.id and sf.deleted_at is null)';
+
+    /** What is still owed, fee and fines together. */
+    private const REMAINING_SQL = '(student_course.total_price - student_course.paid + '
+        .self::FINE_OUTSTANDING_SQL.')';
+
+    /** Everything the student has handed over against this enrolment, fee and fines together. */
+    private const PAID_TOTAL_SQL = '(student_course.paid + '.self::FINE_PAID_SQL.')';
+
     #[Override]
     public function dues(array $filters, int $perPage = 15): LengthAwarePaginator
     {
         $query = StudentCourse::with(['student.user', 'course.language', 'course.level'])
+            // Fines are no longer folded into total_price, so the two sums travel with
+            // every row. Selected once, in SQL, so the transform below costs no queries.
+            ->select('student_course.*')
+            ->selectRaw(self::FINE_OUTSTANDING_SQL.' as fines_outstanding')
+            ->selectRaw(self::FINE_PAID_SQL.' as fines_paid')
             ->whereNull('withdrawn_at')
             ->latest('id');
 
@@ -78,15 +115,21 @@ class StudentFinanceService implements StudentFinanceServiceInterface
         // admitted existed. payment_status is a function of two columns, so it is
         // expressible as a comparison between them.
         if (! empty($filters['status'])) {
+            // Expressed against the two SQL constants rather than the bare columns, so
+            // an unsettled fine keeps a fully-paid course out of ?status=paid. The three
+            // arms mirror the match() below exactly, term for term — if they drift, the
+            // list says one thing and each row's label says another.
             $query->where(function ($q) use ($filters) {
                 match ($filters['status']) {
-                    'paid' => $q->whereColumn('paid', '>=', 'total_price'),
-                    'partial' => $q->where('paid', '>', 0)->whereColumn('paid', '<', 'total_price'),
+                    'paid' => $q->whereRaw(self::REMAINING_SQL.' <= 0'),
+                    'partial' => $q->whereRaw(self::PAID_TOTAL_SQL.' > 0')
+                        ->whereRaw(self::REMAINING_SQL.' > 0'),
                     // The second clause mirrors the precedence in the match() below, where
                     // 'paid' wins over 'unpaid'. A zero-fee enrolment has paid = 0 AND
                     // remaining = 0; without it that row would be listed under
                     // ?status=unpaid while the response body labelled it 'paid'.
-                    'unpaid' => $q->where('paid', '<=', 0)->whereColumn('paid', '<', 'total_price'),
+                    'unpaid' => $q->whereRaw(self::PAID_TOTAL_SQL.' <= 0')
+                        ->whereRaw(self::REMAINING_SQL.' > 0'),
                     // Anything else (notably 'all') filters nothing, matching how
                     // TreasuryService::transactions() treats type=all.
                     default => $q,
@@ -99,11 +142,23 @@ class StudentFinanceService implements StudentFinanceServiceInterface
         // Derived, not stored: remaining and status are always a function of the two
         // columns, so storing them would create a third thing that can go stale.
         $page->getCollection()->transform(function (StudentCourse $row) {
-            $remaining = (float) $row->total_price - (float) $row->paid;
+            $finesOutstanding = (float) ($row->fines_outstanding ?? 0);
+            $finesPaid = (float) ($row->fines_paid ?? 0);
+
+            // total_price is the course fee alone again; what the student owes overall
+            // is the fee plus every unsettled fine. total_charged and paid_total are
+            // exposed so the Resource can report a figure that matches remaining_amount
+            // — reporting total_price here would make fee - paid != remaining.
+            $totalCharged = (float) $row->total_price + $finesOutstanding + $finesPaid;
+            $paidTotal = (float) $row->paid + $finesPaid;
+            $remaining = $totalCharged - $paidTotal;
+
+            $row->setAttribute('total_charged', $totalCharged);
+            $row->setAttribute('paid_total', $paidTotal);
             $row->setAttribute('remaining_amount', $remaining);
             $row->setAttribute('payment_status', match (true) {
                 $remaining <= 0 => 'paid',
-                (float) $row->paid > 0 => 'partial',
+                $paidTotal > 0 => 'partial',
                 default => 'unpaid',
             });
 
@@ -168,7 +223,8 @@ class StudentFinanceService implements StudentFinanceServiceInterface
         }
 
         $branch = Branch::withoutGlobalScope('branch')->findOrFail($branchId);
-        $hundreds = collect($data['banknotes'] ?? [])->where('denomination', 100)->count();
+        $banknotes = $data['banknotes'] ?? [];
+        $hundreds = collect($banknotes)->where('denomination', 100)->count();
 
         if ($branch->require_100_dollar_serial && $usd >= 100 && $hundreds === 0) {
             throw ValidationException::withMessages([
@@ -176,11 +232,24 @@ class StudentFinanceService implements StudentFinanceServiceInterface
             ]);
         }
 
-        return DB::transaction(function () use ($branchId, $employeeId, $data, $usd, $sypNew, $amount, $studentId) {
+        return DB::transaction(function () use ($branchId, $employeeId, $data, $usd, $sypNew, $amount, $rate, $banknotes, $studentId) {
             // Read the balance inside the transaction, under the lock, so the value the
             // overpayment check trusts is the value the credit below writes back.
             $enrolment = $this->activeEnrolment($studentId, lock: true);
-            $remaining = (float) $enrolment->total_price - (float) $enrolment->paid;
+
+            // Locked alongside the enrolment and for the same reason: paid_amount is a
+            // running total read here and written below, so two cashiers taking cash for
+            // the same student would otherwise both see the fine as unsettled and both
+            // allocate against it.
+            $fines = StudentFine::where('student_course_id', $enrolment->id)
+                ->whereColumn('paid_amount', '<', 'amount')
+                ->orderBy('id')          // oldest first
+                ->lockForUpdate()
+                ->get();
+
+            $fineOutstanding = round((float) $fines->sum(fn (StudentFine $fine) => $fine->outstanding), 2);
+            $feeOutstanding = round((float) $enrolment->total_price - (float) $enrolment->paid, 2);
+            $remaining = round($fineOutstanding + $feeOutstanding, 2);
 
             if ($amount > $remaining) {
                 throw ValidationException::withMessages([
@@ -188,34 +257,127 @@ class StudentFinanceService implements StudentFinanceServiceInterface
                 ]);
             }
 
-            $log = $this->treasuryService->record($branchId, $employeeId, [
-                'transaction_type' => TreasuryLogType::INCOME->value,
-                'category' => TreasuryCategory::COURSE_FEES->value,
-                'title' => 'Student payment',
-                'description' => $data['description'] ?? "Payment for enrolment #{$enrolment->id}",
-                'paid_usd' => $usd,
-                'paid_syp_new' => $sypNew,
-                'source_type' => 'student_course',
-                'source_id' => $enrolment->id,
-                'student_id' => $studentId,
-                'banknotes' => $data['banknotes'] ?? [],
-            ]);
+            // ---- the split -------------------------------------------------------
+            // Fines first, then the fee. The tender arrives as two currency legs but
+            // record() prices them itself, so the split has to be expressed in legs
+            // rather than in one SYP-new figure.
+            $fineTarget = min($amount, $fineOutstanding);
+
+            if ($fineTarget <= 0) {
+                $fineUsd = 0.0;
+                $fineSyp = 0.0;
+            } elseif ($fineTarget >= $amount) {
+                // The fines swallow the whole tender: hand both legs over untouched
+                // rather than reconstructing them, so no rounding can creep in on the
+                // commonest case of all — a student paying exactly their fine.
+                $fineUsd = $usd;
+                $fineSyp = $sypNew;
+            } else {
+                // SYP-new goes to the fine first, so a USD note only has to be split
+                // when the fine is larger than all the SYP-new tendered.
+                $fineSyp = min($sypNew, $fineTarget);
+                $fineUsd = $usd > 0 && $rate > 0
+                    ? min($usd, round(($fineTarget - $fineSyp) / $rate, 2))
+                    : 0.0;
+            }
+
+            // Taken as remainders, never recomputed: the two legs then sum to exactly
+            // what was tendered, so the drawer moves by the tender and not by a figure
+            // that rounding has drifted away from it.
+            $feeUsd = round($usd - $fineUsd, 2);
+            $feeSyp = round($sypNew - $fineSyp, 2);
+
+            // A physical note cannot be split across two vouchers, so every serial
+            // attaches to one of them: the fee voucher when it carries USD, otherwise
+            // the fine voucher. The note stays traceable to the student and the day
+            // either way, which is what the $100 rule is actually for.
+            $serialsOnFee = $feeUsd > 0;
+
+            $fineLog = null;
+            $feeLog = null;
+
+            // Never a zero-amount voucher: only the side that actually holds cash is
+            // written. A fine-free payment therefore still produces exactly one log,
+            // exactly as before this task.
+            if ($fineUsd > 0 || $fineSyp > 0) {
+                $fineLog = $this->treasuryService->record($branchId, $employeeId, [
+                    'transaction_type' => TreasuryLogType::INCOME->value,
+                    'category' => TreasuryCategory::FINES->value,
+                    'title' => 'Fine payment',
+                    'description' => $data['description'] ?? "Fine payment for enrolment #{$enrolment->id}",
+                    'paid_usd' => $fineUsd,
+                    'paid_syp_new' => $fineSyp,
+                    'source_type' => 'student_course',
+                    'source_id' => $enrolment->id,
+                    'student_id' => $studentId,
+                    'banknotes' => $serialsOnFee ? [] : $banknotes,
+                ]);
+            }
+
+            if ($feeUsd > 0 || $feeSyp > 0) {
+                $feeLog = $this->treasuryService->record($branchId, $employeeId, [
+                    'transaction_type' => TreasuryLogType::INCOME->value,
+                    'category' => TreasuryCategory::COURSE_FEES->value,
+                    'title' => 'Student payment',
+                    'description' => $data['description'] ?? "Payment for enrolment #{$enrolment->id}",
+                    'paid_usd' => $feeUsd,
+                    'paid_syp_new' => $feeSyp,
+                    'source_type' => 'student_course',
+                    'source_id' => $enrolment->id,
+                    'student_id' => $studentId,
+                    'banknotes' => $serialsOnFee ? $banknotes : [],
+                ]);
+            }
+
+            $booked = round((float) ($fineLog?->amount ?? 0) + (float) ($feeLog?->amount ?? 0), 2);
 
             // The authoritative overpayment gate. The check above ran on $amount, which
             // came from a currentRate() read taken before the transaction; record() makes
             // its own read, so a rate change landing between the two can book more than
             // the gate approved. Re-check the figure that was actually booked — the
-            // throw rolls back the log, the drawer balance and the serials with it.
-            if ((float) $log->amount > $remaining) {
+            // throw rolls back both logs, the drawer balance and the serials with it.
+            if ($booked > $remaining) {
                 throw ValidationException::withMessages([
                     'amount' => "This payment exceeds the outstanding balance of {$remaining}.",
                 ]);
             }
 
-            // The running total moves in the same transaction as the log, so the drawer
-            // and the student ledger cannot disagree. It moves by the amount the log
-            // actually booked, never by a separately recomputed figure.
-            $enrolment->paid = (float) $enrolment->paid + (float) $log->amount;
+            // ---- allocation ------------------------------------------------------
+            // Driven by what was BOOKED, never by $fineTarget: if the rate moved between
+            // the split and record()'s own read, the booked figure is the one the drawer
+            // and the ledger actually hold. Each fine is capped at its own outstanding,
+            // and whatever the fines cannot absorb joins the fee credit, so
+            // allocated + feeCredit == booked always.
+            $fineCash = (float) ($fineLog?->amount ?? 0);
+            $allocated = 0.0;
+
+            foreach ($fines as $fine) {
+                if ($fineCash <= 0) {
+                    break;
+                }
+
+                $take = round(min($fineCash, $fine->outstanding), 2);
+
+                if ($take <= 0) {
+                    continue;
+                }
+
+                $fine->paid_amount = round((float) $fine->paid_amount + $take, 2);
+                $fine->save();
+
+                $fineCash = round($fineCash - $take, 2);
+                $allocated = round($allocated + $take, 2);
+            }
+
+            // The running total moves in the same transaction as the logs, so the drawer
+            // and the student ledger cannot disagree.
+            //
+            // This cannot overshoot the fee. $fineTarget is min(amount, fineOutstanding),
+            // so when the fines are not exhausted feeTarget is 0, and when they are, the
+            // fee share is at most remaining - fineOutstanding, which is the fee owed.
+            // A rate rise large enough to break that also pushes $booked past $remaining
+            // and is refused above; a rate fall only ever under-allocates.
+            $enrolment->paid = round((float) $enrolment->paid + ($booked - $allocated), 2);
 
             if (! empty($data['new_due_date'])) {
                 $enrolment->due_date = $data['new_due_date'];
@@ -223,8 +385,70 @@ class StudentFinanceService implements StudentFinanceServiceInterface
 
             $enrolment->save();
 
-            return $log;
+            if ($allocated > 0 && $fineLog !== null) {
+                $this->payFineCommission($employeeId, $allocated, $fineLog, $enrolment);
+            }
+
+            // One tender, two vouchers, one return type. The fee voucher wins when there
+            // is one, so a fine-free payment behaves exactly as it did before this task
+            // and a pure fine payment returns its own voucher. A SPLIT tender's response
+            // therefore describes only the fee half — the contract for
+            // POST .../payments is single-voucher, and widening it is a contract change,
+            // not a bug fix. Both logs are on the statement.
+            return $feeLog ?? $fineLog;
         });
+    }
+
+    /**
+     * Credit the collecting employee for fine cash, per commission_rules.
+     *
+     * Deliberately total: if the rule row is missing the method returns silently. A
+     * missing commission policy is a configuration gap, not a reason to refuse a
+     * student's money and roll back the drawer.
+     */
+    private function payFineCommission(int $employeeId, float $fineCash, MainTreasuryLog $log, StudentCourse $enrolment): void
+    {
+        $rule = DB::table('commission_rules')
+            ->where('trigger_action', 'fine.collected')
+            ->whereNull('deleted_at')
+            ->first();
+
+        if ($rule === null) {
+            return;
+        }
+
+        // The employee's own rate beats the default. value() returns null both when the
+        // pivot row is absent and when it is present with a null override, and both mean
+        // the same thing here, so the two cases need no distinguishing.
+        $override = DB::table('employee_commission_rule')
+            ->where('employee_id', $employeeId)
+            ->where('commission_rule_id', $rule->id)
+            ->value('override_value');
+
+        $value = $override !== null ? (float) $override : (float) $rule->default_value;
+
+        $commission = $rule->calculation_type === 'percentage'
+            ? round($fineCash * $value / 100, 2)
+            : round($value, 2);
+
+        if ($commission <= 0) {
+            return;
+        }
+
+        $enrolment->loadMissing('student.user');
+        $user = $enrolment->student?->user;
+        $name = $user ? trim("{$user->first_name} {$user->last_name}") : 'a student';
+
+        EmployeeLedger::create([
+            'employee_id' => $employeeId,
+            'amount' => $commission,
+            'description' => "Fine collection commission — {$name} (enrolment #{$enrolment->id})",
+            // Snake case, matching main_treasury_logs.source_type. There is no morph map
+            // in this application, so source() does not resolve these — same as every
+            // other source_type already written ('student_course').
+            'source_type' => 'main_treasury_log',
+            'source_id' => $log->id,
+        ]);
     }
 
     #[Override]
@@ -242,12 +466,10 @@ class StudentFinanceService implements StudentFinanceServiceInterface
         }
 
         return DB::transaction(function () use ($enrolment, $branchId, $employeeId, $data, $amount, $studentId) {
-            // A fine raises what the student owes; it is not cash in the drawer, so it is
-            // recorded as a receivable against the enrolment, not as treasury income.
-            $enrolment->total_price = (float) $enrolment->total_price + $amount;
-            $enrolment->save();
-
-            return $this->treasuryService->record($branchId, $employeeId, [
+            // A fine raises what the student owes; it is not cash in the drawer, so the
+            // voucher carries both legs at zero and exists as the audit record of the
+            // levy, not as income.
+            $log = $this->treasuryService->record($branchId, $employeeId, [
                 'transaction_type' => TreasuryLogType::INCOME->value,
                 'category' => TreasuryCategory::FINES->value,
                 'title' => 'Fine applied',
@@ -258,6 +480,22 @@ class StudentFinanceService implements StudentFinanceServiceInterface
                 'source_id' => $enrolment->id,
                 'student_id' => $studentId,
             ]);
+
+            // The receivable itself. total_price is NOT touched: it means the course fee
+            // and nothing else, so that the fine part of a later payment stays
+            // identifiable — which is what makes fine income reportable and the
+            // collection commission computable at all.
+            StudentFine::create([
+                'branch_id' => $branchId,
+                'student_course_id' => $enrolment->id,
+                'treasury_log_id' => $log->id,
+                'amount' => $amount,
+                'paid_amount' => 0,
+                'reason' => $data['reason'],
+                'issued_by' => $employeeId,
+            ]);
+
+            return $log;
         });
     }
 
@@ -267,6 +505,14 @@ class StudentFinanceService implements StudentFinanceServiceInterface
         $enrolment = $this->activeEnrolment($studentId);
         $enrolment->load(['student.user', 'course']);
         $user = $enrolment->student->user;
+
+        // Keyed by the levy voucher, so the loop below can turn a zero-cash log back
+        // into the charge it recorded without a query per row.
+        $fines = StudentFine::where('student_course_id', $enrolment->id)->get();
+        $finesByLog = $fines->whereNotNull('treasury_log_id')->keyBy('treasury_log_id');
+
+        $finesCharged = (float) $fines->sum(fn (StudentFine $fine) => (float) $fine->amount);
+        $finesPaid = (float) $fines->sum(fn (StudentFine $fine) => (float) $fine->paid_amount);
 
         $balance = -(float) $enrolment->total_price;
 
@@ -293,8 +539,31 @@ class StudentFinanceService implements StudentFinanceServiceInterface
         foreach ($logs as $log) {
             $paid = (float) $log->amount;
 
+            // A zero-cash voucher is a fine LEVY. Before this task the charge already
+            // sat inside total_price, so skipping the row was right; now the charge
+            // lives on student_fines and the statement would silently lose it. The
+            // fine's own cash arrives later as a separate FINES voucher with amount > 0
+            // and is listed by the payment branch below, so nothing is counted twice:
+            // the levy debits once here, the collection credits once there.
             if ($paid <= 0) {
-                continue;   // a fine row: the charge is already in total_price above
+                $fine = $finesByLog->get($log->id);
+
+                if ($fine === null) {
+                    continue;
+                }
+
+                $balance -= (float) $fine->amount;
+
+                $rows[] = [
+                    'id' => $log->id,
+                    'date' => $log->created_at?->toDateString(),
+                    'type' => 'fine',
+                    'description' => $fine->reason,
+                    'amount_syp_new' => -(float) $fine->amount,
+                    'balance_syp_new' => $balance,
+                ];
+
+                continue;
             }
 
             $balance += $paid;
@@ -310,13 +579,17 @@ class StudentFinanceService implements StudentFinanceServiceInterface
             ];
         }
 
+        // Fines are charges and their collections are payments, so both totals carry
+        // them. Reporting total_price alone would leave the header inconsistent with
+        // both the remaining balance and the closing balance of the rows above.
         return [
             'student_id' => $enrolment->student_id,
             'student_code' => $enrolment->student->student_code,
             'student_name' => trim("{$user->first_name} {$user->last_name}"),
-            'total_fee_syp_new' => (float) $enrolment->total_price,
-            'total_paid_syp_new' => (float) $enrolment->paid,
-            'remaining_balance_syp_new' => (float) $enrolment->total_price - (float) $enrolment->paid,
+            'total_fee_syp_new' => (float) $enrolment->total_price + $finesCharged,
+            'total_paid_syp_new' => (float) $enrolment->paid + $finesPaid,
+            'remaining_balance_syp_new' => ((float) $enrolment->total_price - (float) $enrolment->paid)
+                + ($finesCharged - $finesPaid),
             'transactions' => $rows,
         ];
     }
@@ -346,7 +619,13 @@ class StudentFinanceService implements StudentFinanceServiceInterface
             ],
             'paid_amount_usd' => (float) $log->paid_usd,
             'total_amount_syp_new' => (float) $log->amount,
-            'remaining_balance_syp_new' => (float) $enrolment->total_price - (float) $enrolment->paid,
+            // Fines are no longer inside total_price, so they are added back explicitly;
+            // a receipt that ignored them would understate what the student still owes.
+            'remaining_balance_syp_new' => ((float) $enrolment->total_price - (float) $enrolment->paid)
+                + (float) StudentFine::where('student_course_id', $enrolment->id)
+                    ->whereColumn('paid_amount', '<', 'amount')
+                    ->get()
+                    ->sum(fn (StudentFine $fine) => $fine->outstanding),
             'qr_code_data' => implode('|', [
                 $log->id, $enrolment->student->student_code, (float) $log->amount,
             ]),

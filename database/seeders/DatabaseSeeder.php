@@ -58,6 +58,7 @@ class DatabaseSeeder extends Seeder
             InstituteFinancialPolicySeeder::class,   // Depends on Branches
             TreasurySeeder::class,                   // main_treasuries + logs + employee_ledgers
             AdminTreasurySeeder::class,              // admin_treasuries + logs (Admin dashboard revenue)
+            StudentFineSeeder::class,                // Depends on MainTreasuries, StudentCourse
 
             // Accountant schema (Task 1) — all depend on Treasury and Employee/Teacher
             // rows already existing.
