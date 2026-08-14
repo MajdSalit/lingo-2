@@ -39,7 +39,7 @@ class TreasuryController extends Controller
         }
 
         $filters = $request->only(['date', 'type', 'search']);
-        $page = $this->treasuryService->transactions($filters, $request->integer('per_page', 15));
+        $page = $this->treasuryService->transactions($branchId, $filters, $request->integer('per_page', 15));
 
         return response()->json([
             'status' => true,
@@ -124,12 +124,12 @@ class TreasuryController extends Controller
 
     public function serials(Request $request): JsonResponse
     {
-        if (! $this->branchId($request)) {
+        if (! $branchId = $this->branchId($request)) {
             return $this->noBranchResponse();
         }
 
         $page = $this->treasuryService->serials(
-            $request->only(['serial_number', 'student_id']), $request->integer('per_page', 15)
+            $branchId, $request->only(['serial_number', 'student_id']), $request->integer('per_page', 15)
         );
 
         return response()->json([

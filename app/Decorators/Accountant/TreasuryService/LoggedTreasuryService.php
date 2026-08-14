@@ -22,9 +22,9 @@ class LoggedTreasuryService implements TreasuryServiceInterface
         return is_scalar($value) ? (string) $value : $fallback;
     }
 
-    public function transactions(array $filters, int $perPage = 15): LengthAwarePaginator
+    public function transactions(int $branchId, array $filters, int $perPage = 15): LengthAwarePaginator
     {
-        return $this->innerService->transactions($filters, $perPage);
+        return $this->innerService->transactions($branchId, $filters, $perPage);
     }
 
     public function dailyStats(int $branchId, string $date): array
@@ -86,8 +86,8 @@ class LoggedTreasuryService implements TreasuryServiceInterface
         }
     }
 
-    public function serials(array $filters, int $perPage = 15): LengthAwarePaginator
+    public function serials(int $branchId, array $filters, int $perPage = 15): LengthAwarePaginator
     {
-        return $this->innerService->serials($filters, $perPage);
+        return $this->innerService->serials($branchId, $filters, $perPage);
     }
 }

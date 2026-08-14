@@ -8,7 +8,7 @@ use Illuminate\Pagination\LengthAwarePaginator;
 
 interface TreasuryServiceInterface
 {
-    public function transactions(array $filters, int $perPage = 15): LengthAwarePaginator;
+    public function transactions(int $branchId, array $filters, int $perPage = 15): LengthAwarePaginator;
 
     public function dailyStats(int $branchId, string $date): array;
 
@@ -22,5 +22,5 @@ interface TreasuryServiceInterface
 
     public function close(int $branchId, int $employeeId, array $data): TreasuryClosure;
 
-    public function serials(array $filters, int $perPage = 15): LengthAwarePaginator;
+    public function serials(int $branchId, array $filters, int $perPage = 15): LengthAwarePaginator;
 }

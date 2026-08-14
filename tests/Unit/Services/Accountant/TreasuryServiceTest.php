@@ -134,6 +134,23 @@ class TreasuryServiceTest extends TestCase
         $this->assertTrue($closure->is_locked);
     }
 
+    /**
+     * Tasks 5-9 call record() directly and may hand over the enum instance rather than
+     * ->value. A strict === against an enum is false, which previously booked income
+     * into the drawer as an expense while the stored row still read 'income'.
+     */
+    public function test_an_enum_instance_transaction_type_moves_the_balance_the_right_way(): void
+    {
+        $log = $this->service()->record($this->branch->id, $this->employee->id, [
+            'transaction_type' => TreasuryLogType::INCOME,   // the instance, not ->value
+            'category' => 'Fees', 'title' => 'In', 'description' => 'in',
+            'paid_usd' => 0, 'paid_syp_new' => 750000,
+        ]);
+
+        $this->assertSame(TreasuryLogType::INCOME->value, $log->transaction_type->value);
+        $this->assertSame(750000.0, (float) $this->treasury->fresh()->balance);
+    }
+
     public function test_transactions_can_be_filtered_by_date_and_type(): void
     {
         $this->service()->record($this->branch->id, $this->employee->id, [
@@ -147,7 +164,7 @@ class TreasuryServiceTest extends TestCase
             'paid_usd' => 0, 'paid_syp_new' => 50,
         ]);
 
-        $page = $this->service()->transactions([
+        $page = $this->service()->transactions($this->branch->id, [
             'date' => now()->toDateString(), 'type' => TreasuryLogType::EXPENSE->value,
         ], 15);
 

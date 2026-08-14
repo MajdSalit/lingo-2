@@ -5,6 +5,7 @@ namespace Tests\Unit\Decorators;
 use App\Decorators\Accountant\TreasuryService\CachedTreasuryService;
 use App\Interfaces\Accountant\TreasuryServiceInterface;
 use App\Models\MainTreasuryLog;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Cache;
 use Mockery;
 use Tests\TestCase;
@@ -46,6 +47,41 @@ class CachedTreasuryServiceTest extends TestCase
         (new CachedTreasuryService($inner))->record(1, 1, []);
 
         $this->assertGreaterThan(1, (int) Cache::get('treasury_version'));
+    }
+
+    /**
+     * Regression: the transactions/serials keys were built from filters and page only.
+     * The underlying queries are branch-scoped, so two branches asking the same question
+     * get different answers — sharing one entry served an accountant another branch's
+     * vouchers. The per-test array cache driver hides this, hence an explicit test.
+     */
+    public function test_two_branches_do_not_share_a_cached_transactions_page(): void
+    {
+        $inner = Mockery::mock(TreasuryServiceInterface::class);
+        $inner->shouldReceive('transactions')->twice()->andReturn($this->emptyPage());
+
+        $decorator = new CachedTreasuryService($inner);
+        $decorator->transactions(1, ['date' => '2026-08-13'], 15);
+        $decorator->transactions(2, ['date' => '2026-08-13'], 15);   // same filters, other branch
+
+        $this->addToAssertionCount(1);
+    }
+
+    public function test_two_branches_do_not_share_a_cached_serials_page(): void
+    {
+        $inner = Mockery::mock(TreasuryServiceInterface::class);
+        $inner->shouldReceive('serials')->twice()->andReturn($this->emptyPage());
+
+        $decorator = new CachedTreasuryService($inner);
+        $decorator->serials(1, ['serial_number' => 'MB44'], 15);
+        $decorator->serials(2, ['serial_number' => 'MB44'], 15);
+
+        $this->addToAssertionCount(1);
+    }
+
+    private function emptyPage(): LengthAwarePaginator
+    {
+        return new LengthAwarePaginator([], 0, 15, 1);
     }
 
     public function test_different_filters_do_not_share_a_cache_entry(): void

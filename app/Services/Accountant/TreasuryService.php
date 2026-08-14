@@ -2,6 +2,7 @@
 
 namespace App\Services\Accountant;
 
+use App\Enums\TreasuryCategory;
 use App\Enums\TreasuryLogType;
 use App\Interfaces\Accountant\ExchangeRateServiceInterface;
 use App\Interfaces\Accountant\TreasuryServiceInterface;
@@ -21,9 +22,12 @@ class TreasuryService implements TreasuryServiceInterface
     ) {}
 
     #[Override]
-    public function transactions(array $filters, int $perPage = 15): LengthAwarePaginator
+    public function transactions(int $branchId, array $filters, int $perPage = 15): LengthAwarePaginator
     {
-        // MainTreasuryLog uses BelongsToBranch, so the branch filter is already applied.
+        // MainTreasuryLog uses BelongsToBranch, so the branch filter is already applied
+        // and $branchId is deliberately not used as a where() here. It is part of the
+        // signature so the caching decorator can key on it — without that, two branches
+        // asking the same question share one cache entry and see each other's vouchers.
         $query = MainTreasuryLog::with('executedBy.user')->latest('id');
 
         if (! empty($filters['date'])) {
@@ -57,7 +61,7 @@ class TreasuryService implements TreasuryServiceInterface
             'today_income_syp_new' => (float) (clone $today)->where('transaction_type', $income)->sum('amount'),
             'today_expenses_syp_new' => (float) (clone $today)->where('transaction_type', $expense)->sum('amount'),
             'fine_income_syp_new' => (float) (clone $today)->where('transaction_type', $income)
-                ->where('category', 'fines')->sum('amount'),
+                ->where('category', TreasuryCategory::FINES->value)->sum('amount'),
         ];
     }
 
@@ -68,11 +72,21 @@ class TreasuryService implements TreasuryServiceInterface
         $usd = (float) ($data['paid_usd'] ?? 0);
         $sypNew = (float) ($data['paid_syp_new'] ?? 0);
 
+        // Callers reach record() two ways: through the FormRequest, which hands over a
+        // string, and directly from other Accountant features, which may hand over the
+        // enum instance. Normalise once, here, and use $type for BOTH the persisted
+        // value and the direction comparison below — a strict === against an enum
+        // instance is false, which would book income into the drawer as an expense
+        // while the stored row still read 'income'.
+        $type = $data['transaction_type'] instanceof \BackedEnum
+            ? $data['transaction_type']->value
+            : $data['transaction_type'];
+
         // `amount` is the SYP-new-equivalent total. The two legs are kept alongside it
         // so a receipt can show what actually crossed the counter.
         $amount = ($usd * $rate) + $sypNew;
 
-        return DB::transaction(function () use ($branchId, $employeeId, $data, $rate, $usd, $sypNew, $amount) {
+        return DB::transaction(function () use ($branchId, $employeeId, $data, $type, $rate, $usd, $sypNew, $amount) {
             $treasury = MainTreasury::withoutGlobalScope('branch')
                 ->where('branch_id', $branchId)
                 ->where('is_active', true)
@@ -83,7 +97,7 @@ class TreasuryService implements TreasuryServiceInterface
                 'branch_id' => $branchId,
                 'treasury_id' => $treasury->id,
                 'employee_id' => $employeeId,
-                'transaction_type' => $data['transaction_type'],
+                'transaction_type' => $type,
                 'amount' => $amount,
                 'paid_usd' => $usd,
                 'paid_syp_new' => $sypNew,
@@ -95,7 +109,7 @@ class TreasuryService implements TreasuryServiceInterface
                 'source_id' => $data['source_id'] ?? null,
             ]);
 
-            $treasury->balance += $data['transaction_type'] === TreasuryLogType::INCOME->value
+            $treasury->balance += $type === TreasuryLogType::INCOME->value
                 ? $amount
                 : -$amount;
             $treasury->save();
@@ -188,10 +202,12 @@ class TreasuryService implements TreasuryServiceInterface
     }
 
     #[Override]
-    public function serials(array $filters, int $perPage = 15): LengthAwarePaginator
+    public function serials(int $branchId, array $filters, int $perPage = 15): LengthAwarePaginator
     {
         // usd_banknote_serials has no branch_id; it reaches its branch through the log,
-        // which is scoped, so the join applies the accountant's branch for us.
+        // which is scoped, so the whereHas applies the accountant's branch for us.
+        // $branchId is unused here for the same reason as transactions(): it exists so
+        // the caching decorator can key on it.
         $query = UsdBanknoteSerial::query()
             ->with(['student.user', 'treasuryLog'])
             ->whereHas('treasuryLog')

@@ -21,13 +21,16 @@ class CachedTreasuryService implements TreasuryServiceInterface
         Cache::increment('treasury_version');
     }
 
-    public function transactions(array $filters, int $perPage = 15): LengthAwarePaginator
+    public function transactions(int $branchId, array $filters, int $perPage = 15): LengthAwarePaginator
     {
         $version = Cache::get('treasury_version', 1);
         $page = request()->integer('page', 1);
-        $key = 'treasury_txns_v'.$version.'_'.md5(json_encode($filters))."_page_{$page}_{$perPage}";
+        // $branchId belongs in the key: the underlying query is branch-scoped, so two
+        // branches asking the same question get different answers and must not share
+        // an entry. Without it one accountant is served another branch's vouchers.
+        $key = 'treasury_txns_v'.$version."_{$branchId}_".md5(json_encode($filters))."_page_{$page}_{$perPage}";
 
-        return Cache::remember($key, 3600, fn () => $this->innerService->transactions($filters, $perPage));
+        return Cache::remember($key, 3600, fn () => $this->innerService->transactions($branchId, $filters, $perPage));
     }
 
     public function dailyStats(int $branchId, string $date): array
@@ -64,12 +67,13 @@ class CachedTreasuryService implements TreasuryServiceInterface
         return $result;
     }
 
-    public function serials(array $filters, int $perPage = 15): LengthAwarePaginator
+    public function serials(int $branchId, array $filters, int $perPage = 15): LengthAwarePaginator
     {
         $version = Cache::get('treasury_version', 1);
         $page = request()->integer('page', 1);
-        $key = 'treasury_serials_v'.$version.'_'.md5(json_encode($filters))."_page_{$page}_{$perPage}";
+        // Branch-keyed for the same reason as transactions() above.
+        $key = 'treasury_serials_v'.$version."_{$branchId}_".md5(json_encode($filters))."_page_{$page}_{$perPage}";
 
-        return Cache::remember($key, 3600, fn () => $this->innerService->serials($filters, $perPage));
+        return Cache::remember($key, 3600, fn () => $this->innerService->serials($branchId, $filters, $perPage));
     }
 }
