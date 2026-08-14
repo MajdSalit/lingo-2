@@ -23,7 +23,7 @@ Every task's requirements implicitly include this section.
 - **Secretary is off-limits.** Never edit `app/Http/Controllers/Api/SecretaryController.php`, `app/Services/SecretaryServices/**`, `app/Interfaces/SecretaryInterfaces/**`, or `tests/Unit/Services/Secretary*ServiceTest.php`. Run `./vendor/bin/pint <specific paths you edited>` — **never** `pint app` or `pint tests`.
 - **Branch scoping is automatic** on every money model via `BelongsToBranch`. Do not add `->where('branch_id', ...)` on a scoped model. To go cross-branch use `withoutGlobalScope('branch')` — **never** `withoutGlobalScopes()`, which also strips `SoftDeletes`.
 - **Branch resolution in controllers:** `$request->user()->employee?->branch_id`; on null return 403 `['status' => false, 'message' => 'Unauthorized. Your account is not linked to a branch.']`.
-- **Cache:** TTL `3600`, flat string keys, no tags. Version counters use `Cache::add($key, 1)` **before** `Cache::increment($key)` — increment on a missing key lands on 1, which equals the read default and would silently skip the invalidation.
+- **Cache:** TTL `3600`, flat string keys, no tags. Version counters use `Cache::add($key, 1, 3600)` **before** `Cache::increment($key)` — increment on a missing key lands on 1, which equals the read default and would silently skip the invalidation.
 - **Enum values in migrations** come from `SomeEnum::values()`, never hardcoded literals.
 - **No MySQL-only SQL.** CI runs SQLite.
 - **Octane:** after any PHP change run `docker compose restart laravel.test` before hitting an endpoint, and clear cache *after* the restart, not before.
@@ -780,7 +780,7 @@ class CachedExchangeRateService implements ExchangeRateServiceInterface
         $result = $this->innerService->update($data, $employeeId);
 
         Cache::forget('exchange_rate_current');           // single object: one key to drop
-        Cache::add('exchange_rates_version', 1);          // increment on a missing key lands
+        Cache::add('exchange_rates_version', 1, 3600);          // increment on a missing key lands
         Cache::increment('exchange_rates_version');       // on 1, which equals the read default
 
         return $result;
@@ -1805,7 +1805,7 @@ class CachedTreasuryService implements TreasuryServiceInterface
 
     private function bump(): void
     {
-        Cache::add('treasury_version', 1);       // increment on a missing key lands on 1,
+        Cache::add('treasury_version', 1, 3600);       // increment on a missing key lands on 1,
         Cache::increment('treasury_version');    // which equals the read default below
     }
 
@@ -2876,7 +2876,7 @@ every interface method. Cache only `dues()`, `certificates()` and `statement()`:
 ```php
     private function bump(): void
     {
-        Cache::add('student_finance_version', 1);
+        Cache::add('student_finance_version', 1, 3600);
         Cache::increment('student_finance_version');
     }
 
@@ -3941,7 +3941,7 @@ Expected: 5 tests PASS.
 `CachedAccountantPayrollService` caches `consolidated()` under
 `payroll_consolidated_v{version}_{month}_{year}` and `deductionsLog()` under
 `payroll_deductions_v{version}_<md5 filters>_page_{p}_{perPage}`, with
-`Cache::add('payroll_version', 1)` + `Cache::increment('payroll_version')` in
+`Cache::add('payroll_version', 1, 3600)` + `Cache::increment('payroll_version')` in
 `submitForApproval`, `payout`, `requestAdvance` and `actionAdvance`. `timesheet()` delegates
 uncached.
 
