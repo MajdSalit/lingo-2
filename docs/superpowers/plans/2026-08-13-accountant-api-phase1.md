@@ -34,7 +34,7 @@ Every task's requirements implicitly include this section.
   // TO-DO: rewire once <table> exists.
   // ===================================================================
   ```
-- **Commits:** each task ends with `git add` only. Per the repo owner's standing preference, do **not** run `git commit`.
+- **Commits:** each task ends with a real `git commit`. Stage the paths listed, then commit with a conventional-commit subject naming the task. Multi-commit tasks are fine.
 
 ## Commands
 
@@ -566,7 +566,7 @@ Expected: migrations run clean, 6 tests PASS.
 Run: `docker compose exec -T laravel.test php artisan test`
 Expected: no *new* failures. The 10 pre-existing failures (CachedRemovedUserService, LibrarySchemaTest ×2, PlacementTestService ×2, AuthFeatureTest ×2, registration ×3) are unchanged and not yours.
 
-- [ ] **Step 10: Format and stage**
+- [ ] **Step 10: Format, stage and commit**
 
 ```bash
 ./vendor/bin/pint app/Enums/PayrollAdvanceStatus.php app/Models/ExchangeRate.php \
@@ -1122,7 +1122,7 @@ docker compose exec -T laravel.test php artisan test --filter=ExchangeRate
 ```
 Expected: 4 unit + 5 feature tests PASS.
 
-- [ ] **Step 13: Format and stage**
+- [ ] **Step 13: Format, stage and commit**
 
 ```bash
 ./vendor/bin/pint app/Interfaces/Accountant app/Services/Accountant app/Decorators/Accountant \
@@ -1311,7 +1311,7 @@ docker compose exec -T laravel.test php artisan test --filter=BootstrapEndpointT
 ```
 Expected: 2 tests PASS.
 
-- [ ] **Step 7: Format and stage**
+- [ ] **Step 7: Format, stage and commit**
 
 ```bash
 ./vendor/bin/pint app/Http/Controllers/Api/Accountant app/Http/Resources/Accountant routes/api.php tests/Feature/Accountant
@@ -2439,7 +2439,7 @@ docker compose exec -T laravel.test php artisan test --filter=Treasury
 ```
 Expected: 7 unit + 4 decorator + 6 feature tests PASS.
 
-- [ ] **Step 15: Format and stage**
+- [ ] **Step 15: Format, stage and commit**
 
 ```bash
 ./vendor/bin/pint app/Interfaces/Accountant app/Services/Accountant app/Decorators/Accountant \
@@ -3012,7 +3012,7 @@ docker compose exec -T laravel.test php artisan test --filter=StudentFinance
 ```
 Expected: 7 unit + 6 feature tests PASS.
 
-- [ ] **Step 13: Format and stage**
+- [ ] **Step 13: Format, stage and commit**
 
 ```bash
 ./vendor/bin/pint app/Interfaces/Accountant app/Services/Accountant app/Decorators/Accountant \
@@ -3327,7 +3327,7 @@ docker compose exec -T laravel.test php artisan test --filter=Student
 ```
 Expected: all Student* tests PASS.
 
-- [ ] **Step 9: Format and stage**
+- [ ] **Step 9: Format, stage and commit**
 
 ```bash
 ./vendor/bin/pint app/Services/Accountant app/Http/Controllers/Api/Accountant \
@@ -3660,7 +3660,7 @@ same `data` payload either way so the frontend can show the balance on the refus
 5. Same for an overdue student → **403**, `data.attendance_status` is `blocked_unpaid`.
 6. `POST /api/accountant/students/{id}/withdraw` → 200, `data.refund_amount_syp_new` is 0 and `assertDatabaseHas('student_course', ['withdrawn_at' => ...])`.
 
-- [ ] **Step 8: Run, restart, verify, format, stage**
+- [ ] **Step 8: Run, restart, verify, format, commit**
 
 ```bash
 docker compose restart laravel.test
@@ -3955,7 +3955,7 @@ Routes:
 
 `consolidated` takes `month` and `year` query parameters, defaulting to the current month.
 
-- [ ] **Step 7: Feature test, run, format, stage**
+- [ ] **Step 7: Feature test, run, format, commit**
 
 `tests/Feature/Accountant/PayrollEndpointsTest.php` asserts: consolidated returns
 `data.approval_status` `draft` with populated `staff` and `teachers`; submit returns 200 and
@@ -4199,7 +4199,7 @@ Routes:
 
 `payout` and `storeAdvance` return **201**; `timesheet` and `actionAdvance` return 200.
 
-- [ ] **Step 6: Extend the feature test, run, format, stage**
+- [ ] **Step 6: Extend the feature test, run, format, commit**
 
 ```bash
 docker compose restart laravel.test
@@ -4376,7 +4376,7 @@ Routes:
 
 `summary` and `comparison` default the window to the current month when no dates are given.
 
-- [ ] **Step 5: Feature test, run, format, stage**
+- [ ] **Step 5: Feature test, run, format, commit**
 
 Assert the summary envelope, that comparison returns every active branch, and that export
 returns a `download_url`. Then:
@@ -4425,7 +4425,7 @@ Routes:
         Route::post('/users', [UserController::class, 'store']);
 ```
 
-- [ ] **Step 3: Run, format, stage**
+- [ ] **Step 3: Run, format, commit**
 
 ```bash
 docker compose restart laravel.test
@@ -4552,7 +4552,7 @@ folder structure but with:
 
 Verify every URL against `php artisan route:list --path=accountant` before saving.
 
-- [ ] **Step 6: Stage**
+- [ ] **Step 6: Commit**
 
 ```bash
 git add tests/Feature/Accountant docs/postman
