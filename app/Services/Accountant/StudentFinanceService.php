@@ -103,7 +103,7 @@ class StudentFinanceService implements StudentFinanceServiceInterface
                 'first_name' => $data['first_name'],
                 'middle_name' => $data['middle_name'] ?? null,
                 'last_name' => $data['last_name'],
-                'email' => $data['email'] ?? null,
+                'email' => $data['email'],
                 'phone_number' => $data['phone_number'] ?? null,
                 'password' => Hash::make($data['password'] ?? Str::random(16)),
                 'is_active' => true,

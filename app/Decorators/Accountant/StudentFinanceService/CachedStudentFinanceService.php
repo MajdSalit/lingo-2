@@ -14,6 +14,22 @@ class CachedStudentFinanceService implements StudentFinanceServiceInterface
 {
     public function __construct(private StudentFinanceServiceInterface $innerService) {}
 
+    /**
+     * The bump is IMMEDIATE, deliberately not deferred to DB::afterCommit() the way
+     * CachedTreasuryService::bump() is.
+     *
+     * That is safe only while no decorated method here is called from inside someone
+     * else's open transaction. It holds today because the controller opens none, and
+     * because register() calls recordPayment() on the BASE service rather than back
+     * through this decorator. INVALIDATED THE MOMENT either becomes untrue — a decorated
+     * call made inside an outer transaction would publish the new version key while its
+     * write is still uncommitted, and a concurrent reader would repopulate the cache from
+     * pre-commit state under that key and serve it for the full hour. Tasks 6 and 7 add
+     * seven more methods to this class: if any of them calls another through $this, or if
+     * a caller wraps a decorated call in DB::transaction, switch this to DB::afterCommit
+     * and accept that RefreshDatabase tests can no longer observe invalidation (Laravel 10
+     * only runs those callbacks at transaction level 0, which such tests never reach).
+     */
     private function bump(): void
     {
         // increment() on a missing key lands on 1, which equals the read default below
@@ -55,11 +71,7 @@ class CachedStudentFinanceService implements StudentFinanceServiceInterface
 
     public function recordPayment(int $studentId, int $branchId, int $employeeId, array $data): MainTreasuryLog
     {
-        // The bump is immediate, not deferred to DB::afterCommit as CachedTreasuryService
-        // does: record() has an in-transaction caller (recordPayment), these methods have
-        // none — the controller is the only caller and it opens no transaction. Deferring
-        // anyway would also make invalidation unobservable under RefreshDatabase, which
-        // never reaches transaction level 0 and so never runs afterCommit callbacks.
+        // See bump() for why the invalidation below is immediate rather than deferred.
         $result = $this->innerService->recordPayment($studentId, $branchId, $employeeId, $data);
         $this->bump();
 

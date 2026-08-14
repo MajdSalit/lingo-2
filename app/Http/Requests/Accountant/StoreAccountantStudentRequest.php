@@ -26,7 +26,9 @@ class StoreAccountantStudentRequest extends FormRequest
             'first_name' => ['required', 'string', 'max:255'],
             'middle_name' => ['nullable', 'string', 'max:255'],
             'last_name' => ['required', 'string', 'max:255'],
-            'email' => ['nullable', 'email', 'max:255', 'unique:users,email'],
+            // Required: users.email is NOT NULL and UNIQUE, and the owner ruled that
+            // every student carries one. The frontend CDC does not yet collect it.
+            'email' => ['required', 'email', 'max:255', 'unique:users,email'],
             'phone_number' => ['nullable', 'string', 'max:32'],
             'password' => ['nullable', 'string', 'min:8'],
             'residence_area_id' => ['nullable', 'integer', 'exists:areas,id'],

@@ -13,13 +13,12 @@ return new class extends Migration
     {
         Schema::create('users', function (Blueprint $table) {
             $table->id();
-            // email and middle_name are nullable because the accountant registers
-            // walk-in students at the counter: they have a name and a phone, and often
-            // neither an email on file nor a middle name. UNIQUE tolerates repeated
-            // NULLs on both MySQL and SQLite, and Auth::attempt() keys on email, so a
-            // row without one simply never matches a login.
-            $table->string('email')->nullable()->unique();
+            // NOT NULL by the repo owner's ruling: every student has an email, and the
+            // accountant collects it at registration.
+            $table->string('email')->unique();
             $table->string('first_name');
+            // middle_name IS nullable: not every student has one on file, and refusing a
+            // registration over it would be a data-quality objection, not a business rule.
             $table->string('middle_name')->nullable();
             $table->string('last_name');
             // $table->string('user_name')->unique();

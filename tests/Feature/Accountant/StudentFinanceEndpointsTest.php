@@ -67,6 +67,7 @@ class StudentFinanceEndpointsTest extends TestCase
     {
         $response = $this->postJson('/api/accountant/students', [
             'first_name' => 'Lina', 'last_name' => 'Haddad',
+            'email' => 'lina.haddad@example.com',
             'phone_number' => '0999123456',
             'course_id' => $this->course->id,
             'total_fee_syp_new' => 6750000,
@@ -83,6 +84,29 @@ class StudentFinanceEndpointsTest extends TestCase
         $this->assertDatabaseHas('main_treasury_logs', [
             'source_type' => 'student_course', 'amount' => 1000000, 'category' => 'course_fees',
         ]);
+    }
+
+    /**
+     * users.email is NOT NULL and UNIQUE and the repo owner ruled that every student
+     * carries one, so registration without it is refused rather than stored as null.
+     * This test exists to pin that decision: a later task relaxing the rule breaks here.
+     * Note the frontend CDC for POST /students collects no email — a known contract
+     * deviation the frontend has to be told about.
+     */
+    public function test_registering_a_student_without_an_email_is_refused(): void
+    {
+        $this->postJson('/api/accountant/students', [
+            'first_name' => 'Lina', 'last_name' => 'Haddad',
+            'phone_number' => '0999123456',
+            'course_id' => $this->course->id,
+            'total_fee_syp_new' => 6750000,
+        ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('email');
+
+        $this->assertDatabaseMissing('users', ['first_name' => 'Lina', 'last_name' => 'Haddad']);
+        // Middle name stays optional: the test above registered a student without one.
+        $this->assertDatabaseCount('students', 1);
     }
 
     public function test_a_payment_moves_the_student_from_unpaid_to_partial(): void
