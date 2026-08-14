@@ -4,6 +4,8 @@ namespace App\Providers;
 
 use App\Decorators\Accountant\ExchangeRateService\CachedExchangeRateService;
 use App\Decorators\Accountant\ExchangeRateService\LoggedExchangeRateService;
+use App\Decorators\Accountant\TreasuryService\CachedTreasuryService;
+use App\Decorators\Accountant\TreasuryService\LoggedTreasuryService;
 use App\Decorators\Admin\CourseService\CachedCourseService;
 use App\Decorators\Admin\CourseService\LoggedCourseService;
 use App\Decorators\Admin\FinanceService\CachedFinanceService;
@@ -35,6 +37,7 @@ use App\Decorators\Student\StudentSessionService\LoggedStudentSessionService;
 use App\Decorators\Student\StudentToolsService\CachedStudentToolsService;
 use App\Decorators\Student\StudentToolsService\LoggedStudentToolsService;
 use App\Interfaces\Accountant\ExchangeRateServiceInterface;
+use App\Interfaces\Accountant\TreasuryServiceInterface;
 use App\Interfaces\Admin\CourseServiceInterface;
 use App\Interfaces\Admin\EmployeeServiceInterface;
 use App\Interfaces\Admin\FinanceServiceInterface;
@@ -61,6 +64,7 @@ use App\Interfaces\Student\StudentProfileServiceInterface;
 use App\Interfaces\Student\StudentSessionServiceInterface;
 use App\Interfaces\Student\StudentToolsServiceInterface;
 use App\Services\Accountant\ExchangeRateService;
+use App\Services\Accountant\TreasuryService;
 use App\Services\Admin\CourseService;
 use App\Services\Admin\EmployeeService;
 use App\Services\Admin\FinanceService;
@@ -230,6 +234,12 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(ExchangeRateServiceInterface::class, function ($app) {
             return new LoggedExchangeRateService(
                 new CachedExchangeRateService($app->make(ExchangeRateService::class))
+            );
+        });
+
+        $this->app->bind(TreasuryServiceInterface::class, function ($app) {
+            return new LoggedTreasuryService(
+                new CachedTreasuryService($app->make(TreasuryService::class))
             );
         });
     }

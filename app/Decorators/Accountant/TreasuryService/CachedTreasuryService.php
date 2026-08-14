@@ -1,0 +1,75 @@
+<?php
+
+namespace App\Decorators\Accountant\TreasuryService;
+
+use App\Interfaces\Accountant\TreasuryServiceInterface;
+use App\Models\MainTreasuryLog;
+use App\Models\TreasuryClosure;
+use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Facades\Cache;
+
+class CachedTreasuryService implements TreasuryServiceInterface
+{
+    public function __construct(private TreasuryServiceInterface $innerService) {}
+
+    private function bump(): void
+    {
+        // increment() on a missing key lands on 1, which equals the read default
+        // below — so the first write would silently fail to invalidate. add() first,
+        // with the TTL, guarantees the counter actually moves off the default.
+        Cache::add('treasury_version', 1, 3600);
+        Cache::increment('treasury_version');
+    }
+
+    public function transactions(array $filters, int $perPage = 15): LengthAwarePaginator
+    {
+        $version = Cache::get('treasury_version', 1);
+        $page = request()->integer('page', 1);
+        $key = 'treasury_txns_v'.$version.'_'.md5(json_encode($filters))."_page_{$page}_{$perPage}";
+
+        return Cache::remember($key, 3600, fn () => $this->innerService->transactions($filters, $perPage));
+    }
+
+    public function dailyStats(int $branchId, string $date): array
+    {
+        $version = Cache::get('treasury_version', 1);
+
+        return Cache::remember("treasury_stats_v{$version}_{$branchId}_{$date}", 3600,
+            fn () => $this->innerService->dailyStats($branchId, $date));
+    }
+
+    public function record(int $branchId, int $employeeId, array $data): MainTreasuryLog
+    {
+        $result = $this->innerService->record($branchId, $employeeId, $data);
+        $this->bump();
+
+        return $result;
+    }
+
+    public function reverse(int $logId, int $employeeId, string $reason): MainTreasuryLog
+    {
+        $result = $this->innerService->reverse($logId, $employeeId, $reason);
+        $this->bump();
+
+        return $result;
+    }
+
+    public function close(int $branchId, int $employeeId, array $data): TreasuryClosure
+    {
+        // Not cached, and it bumps: a closure is a read-your-own-write moment for the
+        // cashier, who is standing at the drawer looking at the discrepancy.
+        $result = $this->innerService->close($branchId, $employeeId, $data);
+        $this->bump();
+
+        return $result;
+    }
+
+    public function serials(array $filters, int $perPage = 15): LengthAwarePaginator
+    {
+        $version = Cache::get('treasury_version', 1);
+        $page = request()->integer('page', 1);
+        $key = 'treasury_serials_v'.$version.'_'.md5(json_encode($filters))."_page_{$page}_{$perPage}";
+
+        return Cache::remember($key, 3600, fn () => $this->innerService->serials($filters, $perPage));
+    }
+}

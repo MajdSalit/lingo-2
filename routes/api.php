@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\Accountant\BootstrapController;
 use App\Http\Controllers\Api\Accountant\ExchangeRateController;
+use App\Http\Controllers\Api\Accountant\TreasuryController;
 use App\Http\Controllers\Api\Admin\CourseController;
 use App\Http\Controllers\Api\Admin\EmployeeController;
 use App\Http\Controllers\Api\Admin\FinanceController;
@@ -152,6 +153,13 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/settings/exchange-rates', [ExchangeRateController::class, 'show']);
         Route::put('/settings/exchange-rates', [ExchangeRateController::class, 'update']);
         Route::get('/settings/exchange-rates/history', [ExchangeRateController::class, 'history']);
+
+        Route::get('/treasury/transactions', [TreasuryController::class, 'index']);
+        Route::post('/treasury/transactions', [TreasuryController::class, 'store']);
+        Route::put('/treasury/transactions/{id}', [TreasuryController::class, 'update']);
+        Route::post('/treasury/transactions/{id}/reverse', [TreasuryController::class, 'reverse']);
+        Route::post('/treasury/closures', [TreasuryController::class, 'close']);
+        Route::get('/treasury/usd-serials', [TreasuryController::class, 'serials']);
     });
 
 });
