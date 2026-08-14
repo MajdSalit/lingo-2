@@ -20,7 +20,7 @@ Every task's requirements implicitly include this section.
 - **Route prefix:** all routes go in `Route::prefix('accountant')` inside the existing `auth:sanctum` group in `routes/api.php`. No new middleware.
 - **Folder rule:** create under `Accountant/` from the start — `App\Services\Accountant\*`, `App\Interfaces\Accountant\*`, `App\Decorators\Accountant\<ServiceName>\*`, `App\Http\Controllers\Api\Accountant\*`, `App\Http\Requests\Accountant\*`, `App\Http\Resources\Accountant\*`, `Tests\Unit\Services\Accountant\*`, `Tests\Feature\Accountant\*`.
 - **Root, not role-foldered:** `app/Enums/`, `app/Models/`, `database/`.
-- **Secretary is off-limits.** Never edit `app/Http/Controllers/Api/SecretaryController.php`, `app/Services/SecretaryServices/**`, `app/Interfaces/SecretaryInterfaces/**`, or `tests/Unit/Services/Secretary*ServiceTest.php`. Run `./vendor/bin/pint <specific paths you edited>` — **never** `pint app` or `pint tests`.
+- **Secretary is off-limits.** Never edit `app/Http/Controllers/Api/SecretaryController.php`, `app/Services/SecretaryServices/**`, `app/Interfaces/SecretaryInterfaces/**`, or `tests/Unit/Services/Secretary*ServiceTest.php`. Run `./vendor/bin/pint <specific files you edited>` — **never** `pint app`, `pint tests`, or a bare directory. **Never pint `routes/api.php`**: Secretary route lines live in that file and pint reformats whole files, so it has silently rewritten a teammate's code three times. Accountant route lines need no formatting.
 - **Branch scoping is automatic** on every money model via `BelongsToBranch`. Do not add `->where('branch_id', ...)` on a scoped model. To go cross-branch use `withoutGlobalScope('branch')` — **never** `withoutGlobalScopes()`, which also strips `SoftDeletes`.
 - **Branch resolution in controllers:** `$request->user()->employee?->branch_id`; on null return 403 `['status' => false, 'message' => 'Unauthorized. Your account is not linked to a branch.']`.
 - **Cache:** TTL `3600`, flat string keys, no tags. Version counters use `Cache::add($key, 1, 3600)` **before** `Cache::increment($key)` — increment on a missing key lands on 1, which equals the read default and would silently skip the invalidation.
@@ -1314,7 +1314,7 @@ Expected: 2 tests PASS.
 - [ ] **Step 7: Format, stage and commit**
 
 ```bash
-./vendor/bin/pint app/Http/Controllers/Api/Accountant app/Http/Resources/Accountant routes/api.php tests/Feature/Accountant
+./vendor/bin/pint app/Http/Controllers/Api/Accountant app/Http/Resources/Accountant  tests/Feature/Accountant
 git add app/ routes/api.php tests/
 ```
 
@@ -3665,7 +3665,7 @@ same `data` payload either way so the frontend can show the balance on the refus
 ```bash
 docker compose restart laravel.test
 docker compose exec -T laravel.test php artisan test --filter=Accountant
-./vendor/bin/pint $(git diff --name-only HEAD | grep "\.php$" | tr "\n" " ")
+./vendor/bin/pint $(git diff --name-only HEAD | grep "\.php$" | grep -v "^routes/api.php$" | tr "\n" " ")
 git add app/ routes/api.php tests/
 ```
 
