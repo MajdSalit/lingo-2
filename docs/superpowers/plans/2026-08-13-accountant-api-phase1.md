@@ -572,8 +572,8 @@ Expected: no *new* failures. The 10 pre-existing failures (CachedRemovedUserServ
 ./vendor/bin/pint app/Enums/PayrollAdvanceStatus.php app/Models/ExchangeRate.php \
   app/Models/UsdBanknoteSerial.php app/Models/TreasuryClosure.php app/Models/PayrollAdvance.php \
   app/Models/MainTreasuryLog.php app/Models/StudentCourse.php app/Models/Branch.php \
-  database/migrations tests/Feature/Accountant
-git add app/Enums app/Models database/migrations tests/Feature/Accountant
+  tests/Feature/Accountant/AccountantSchemaTest.php
+git add app/Enums app/Models tests/Feature/Accountant/AccountantSchemaTest.php
 ```
 
 ---
@@ -3665,7 +3665,7 @@ same `data` payload either way so the frontend can show the balance on the refus
 ```bash
 docker compose restart laravel.test
 docker compose exec -T laravel.test php artisan test --filter=Accountant
-./vendor/bin/pint app/ routes/api.php tests/Unit/Services/Accountant tests/Feature/Accountant
+./vendor/bin/pint $(git diff --name-only HEAD | grep "\.php$" | tr "\n" " ")
 git add app/ routes/api.php tests/
 ```
 
