@@ -4,6 +4,8 @@ namespace App\Providers;
 
 use App\Decorators\Accountant\ExchangeRateService\CachedExchangeRateService;
 use App\Decorators\Accountant\ExchangeRateService\LoggedExchangeRateService;
+use App\Decorators\Accountant\StudentFinanceService\CachedStudentFinanceService;
+use App\Decorators\Accountant\StudentFinanceService\LoggedStudentFinanceService;
 use App\Decorators\Accountant\TreasuryService\CachedTreasuryService;
 use App\Decorators\Accountant\TreasuryService\LoggedTreasuryService;
 use App\Decorators\Admin\CourseService\CachedCourseService;
@@ -37,6 +39,7 @@ use App\Decorators\Student\StudentSessionService\LoggedStudentSessionService;
 use App\Decorators\Student\StudentToolsService\CachedStudentToolsService;
 use App\Decorators\Student\StudentToolsService\LoggedStudentToolsService;
 use App\Interfaces\Accountant\ExchangeRateServiceInterface;
+use App\Interfaces\Accountant\StudentFinanceServiceInterface;
 use App\Interfaces\Accountant\TreasuryServiceInterface;
 use App\Interfaces\Admin\CourseServiceInterface;
 use App\Interfaces\Admin\EmployeeServiceInterface;
@@ -64,6 +67,7 @@ use App\Interfaces\Student\StudentProfileServiceInterface;
 use App\Interfaces\Student\StudentSessionServiceInterface;
 use App\Interfaces\Student\StudentToolsServiceInterface;
 use App\Services\Accountant\ExchangeRateService;
+use App\Services\Accountant\StudentFinanceService;
 use App\Services\Accountant\TreasuryService;
 use App\Services\Admin\CourseService;
 use App\Services\Admin\EmployeeService;
@@ -240,6 +244,12 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(TreasuryServiceInterface::class, function ($app) {
             return new LoggedTreasuryService(
                 new CachedTreasuryService($app->make(TreasuryService::class))
+            );
+        });
+
+        $this->app->bind(StudentFinanceServiceInterface::class, function ($app) {
+            return new LoggedStudentFinanceService(
+                new CachedStudentFinanceService($app->make(StudentFinanceService::class))
             );
         });
     }

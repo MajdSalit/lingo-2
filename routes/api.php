@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\Accountant\BootstrapController;
 use App\Http\Controllers\Api\Accountant\ExchangeRateController;
+use App\Http\Controllers\Api\Accountant\StudentFinanceController;
 use App\Http\Controllers\Api\Accountant\TreasuryController;
 use App\Http\Controllers\Api\Admin\CourseController;
 use App\Http\Controllers\Api\Admin\EmployeeController;
@@ -160,6 +161,10 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/treasury/transactions/{id}/reverse', [TreasuryController::class, 'reverse']);
         Route::post('/treasury/closures', [TreasuryController::class, 'close']);
         Route::get('/treasury/usd-serials', [TreasuryController::class, 'serials']);
+
+        Route::get('/financials/students', [StudentFinanceController::class, 'index']);
+        Route::post('/students', [StudentFinanceController::class, 'store']);
+        Route::post('/financials/students/{id}/payments', [StudentFinanceController::class, 'payment']);
     });
 
 });
