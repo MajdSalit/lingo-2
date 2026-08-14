@@ -15,7 +15,7 @@ class LevelSeeder extends Seeder
             ['name' => 'B1'],
             ['name' => 'B2'],
             ['name' => 'C1'],
-            ['name' => 'C2']
+            ['name' => 'C2'],
         ];
 
         DB::table('levels')->insert($levels);

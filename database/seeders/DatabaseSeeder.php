@@ -4,27 +4,72 @@ namespace Database\Seeders;
 
 use Illuminate\Database\Seeder;
 
-
-
 class DatabaseSeeder extends Seeder
 {
     public function run(): void
     {
-        // 1. Run the System Data First (So branches and areas exist)
         $this->call([
-            UserSeeder::class,
-            GovernoratesSeeder::class,
-            AreasSeeder::class,
-            BranchSeeder::class,
-            EmployeeSeeder::class,
-            AuthorizationSeeder::class,
-            TeacherSeeder::class,
-            StudentSeeder::class,
-            LanguageSeeder::class,
-            LevelSeeder::class,
-            CourseSeeder::class,
-            StudentCourseSeeder::class,
-            LessonPlanSeeder::class,
+            // 1. Independent & Base System Data (No Foreign Keys)
+            GovernoratesSeeder::class, //
+            AreasSeeder::class,        // Depends on Governorates
+            BranchSeeder::class,       // Depends on Areas
+            LanguageSeeder::class,     //
+            LevelSeeder::class,        //
+
+            // 2. Users & Profiles
+            UserSeeder::class,         // Depends on Roles/Branches
+            // MUST run after UserSeeder: it reads `users` to fill role_user. It used to
+            // run first, so role_user came out empty and TeacherSeeder/StudentSeeder —
+            // both of which key off role_user — produced no rows at all.
+            AuthorizationSeeder::class, // Roles, permissions and role assignments
+            EmployeeSeeder::class,     // Depends on Users
+            TeacherSeeder::class,      // Depends on Users
+            StudentSeeder::class,      // Depends on Users
+
+            // 3. Core Academic Entities
+            CourseSeeder::class,       // Depends on Branches, Languages, Levels
+            LessonPlanSeeder::class,   // Depends on Courses
+            OperatingHourSeeder::class, // Depends on Branches
+
+            // 4. Relational / Pivot Data
+            StudentCourseSeeder::class, // Depends on Students and Courses
+            PlacementTestSeeder::class, // Depends on Branches, Languages, Levels, Courses
+
+            // 5. Operations & Assets
+            SessionsSeeder::class,      // Depends on Students, Lesson Plans
+            LibraryDirectorySeeder::class,
+            LibraryFileSeeder::class,   // Depends on Library Directories
+
+            // 6. Student-facing data
+            TeacherCourseSeeder::class,              // Depends on Teachers, Courses
+            TeacherWorkHourScheduleSeeder::class,    // Depends on TeacherCourses (for branch_id)
+            HolidaySeeder::class,                    // Depends on Branches
+            QuizSeeder::class,                       // Depends on Courses
+            StudentAlertSeeder::class,               // Depends on StudentCourse
+            StudentSessionSummarySeeder::class,      // Depends on Sessions
+            StudentCertificateRequestSeeder::class,  // Depends on ended StudentCourse
+            CourseSessionRenewRequestSeeder::class,  // Depends on active StudentCourse
+            StudentInternationalExamRequestSeeder::class,
+            UserPreferenceSeeder::class,             // Depends on Users
+            FinalExamAppointmentSeeder::class,       // Depends on StudentCourse, Employees
+
+            // 7. Finance & operations
+            CommissionSeeder::class,                 // commission_rules + employee_commission_rule
+            TreasurySeeder::class,                   // main_treasuries + logs + employee_ledgers
+            AdminTreasurySeeder::class,              // admin_treasuries + logs (Admin dashboard revenue)
+            PayrollSeeder::class,                    // employee_payrolls + teacher_payrolls
+            ReservationFineSeeder::class,            // Depends on Sessions
+            MonthlyTeacherQuotaSeeder::class,
+            TeacherSessionPriceSeeder::class,        // Depends on TeacherCourses
+            ComplaintSeeder::class,
+            InstituteStatisticsReportSeeder::class,
+
+            // 8. Content & admin
+            AnnouncementSeeder::class,        // announcements + announcments_multimedia
+            AboutUsSeeder::class,             // about_us_sections + about_us_section_multimedia
+            AdminStudentNoteSeeder::class,
+            StudentBlacklistSeeder::class,
+            ManagerAppointmentSeeder::class,
         ]);
     }
 }

@@ -29,12 +29,12 @@ class AuthFeatureTest extends TestCase
 
         // 3. Assert: Verify the CDC and database state
         $response->assertStatus(200)
-                 ->assertJsonStructure([
-                     'status',
-                     'message',
-                     'token'
-                 ]);
-                 
+            ->assertJsonStructure([
+                'status',
+                'message',
+                'token',
+            ]);
+
         $this->assertDatabaseCount('personal_access_tokens', 1);
     }
 
@@ -51,10 +51,10 @@ class AuthFeatureTest extends TestCase
         ]);
 
         $response->assertStatus(401)
-                 ->assertJson([
-                     'status' => false,
-                     'message' => 'Invalid credentials'
-                 ]);
+            ->assertJson([
+                'status' => false,
+                'message' => 'Invalid credentials',
+            ]);
     }
 
     public function test_authenticated_user_can_logout_and_destroy_token(): void
@@ -68,11 +68,11 @@ class AuthFeatureTest extends TestCase
 
         // 3. Assert: Verify the CDC and that the token is gone
         $response->assertStatus(200)
-                 ->assertJson([
-                     'status' => true,
-                     'message' => 'token destroyed successfully!'
-                 ]);
-                 
+            ->assertJson([
+                'status' => true,
+                'message' => 'token destroyed successfully!',
+            ]);
+
         $this->assertDatabaseCount('personal_access_tokens', 0);
     }
 }

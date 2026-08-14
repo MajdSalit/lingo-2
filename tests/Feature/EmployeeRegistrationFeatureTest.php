@@ -1,10 +1,11 @@
 <?php
+
 namespace Tests\Feature;
 
-use App\Models\User;
-use App\Models\Employee;
 use App\Models\Branch;
+use App\Models\Employee;
 use App\Models\Role;
+use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
@@ -45,10 +46,10 @@ class EmployeeRegistrationFeatureTest extends TestCase
 
         // 3. Assert: Validate the strict CDC response
         $response->assertStatus(201)
-                 ->assertJson([
-                     'status' => true,
-                     'message' => 'user has been created successfully!'
-                 ]);
+            ->assertJson([
+                'status' => true,
+                'message' => 'user has been created successfully!',
+            ]);
 
         // 4. Assert: Validate Database Transaction & Multi-tenancy integrity
         $this->assertDatabaseHas('users', [

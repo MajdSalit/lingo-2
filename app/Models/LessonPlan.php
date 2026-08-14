@@ -8,9 +8,10 @@ use Illuminate\Database\Eloquent\Model;
 class LessonPlan extends Model
 {
     use HasFactory;
+
     protected $fillable = [
         'teacher_id',
-        'plan_date'
+        'plan_date',
     ];
 
     public function teacher()

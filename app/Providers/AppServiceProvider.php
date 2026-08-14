@@ -2,25 +2,86 @@
 
 namespace App\Providers;
 
-
-use App\Decorators\CourseService\CachedCourseService;
-use App\Decorators\CourseService\LoggedCourseService;
-use App\Interfaces\AdminInterfaces\CourseServiceInterface;
-use app\Interfaces\AdminInterfaces\EmployeeServiceInterface;
-use App\Interfaces\AdminInterfaces\HomePageServiceInterface;
-use App\Interfaces\AdminInterfaces\LanguageServiceInterface;
-use App\Interfaces\AdminInterfaces\StudentServiceInterface;
+use App\Decorators\Admin\CourseService\CachedCourseService;
+use App\Decorators\Admin\CourseService\LoggedCourseService;
+use App\Decorators\Admin\FinanceService\CachedFinanceService;
+use App\Decorators\Admin\FinanceService\LoggedFinanceService;
+use App\Decorators\Admin\InstituteService\CachedInstituteService;
+use App\Decorators\Admin\InstituteService\LoggedInstituteService;
+use App\Decorators\Admin\LibraryFileService\CachedLibraryFileService;
+use App\Decorators\Admin\LibraryFileService\LoggedLibraryFileService;
+use App\Decorators\Admin\PlacementTestService\CachedPlacementTestService;
+use App\Decorators\Admin\PlacementTestService\LoggedPlacementTestService;
+use App\Decorators\Admin\ProfileService\CachedProfileService;
+use App\Decorators\Admin\ProfileService\LoggedProfileService;
+use App\Decorators\Admin\RemovedUserService\CachedRemovedUserService;
+use App\Decorators\Admin\RemovedUserService\LoggedRemovedUserService;
+use App\Decorators\Admin\WorkingHoursService\CachedWorkingHoursService;
+use App\Decorators\Admin\WorkingHoursService\LoggedWorkingHoursService;
+use App\Decorators\Student\StudentCatalogService\CachedStudentCatalogService;
+use App\Decorators\Student\StudentCatalogService\LoggedStudentCatalogService;
+use App\Decorators\Student\StudentCourseService\CachedStudentCourseService;
+use App\Decorators\Student\StudentCourseService\LoggedStudentCourseService;
+use App\Decorators\Student\StudentExamService\CachedStudentExamService;
+use App\Decorators\Student\StudentExamService\LoggedStudentExamService;
+use App\Decorators\Student\StudentNotificationService\CachedStudentNotificationService;
+use App\Decorators\Student\StudentNotificationService\LoggedStudentNotificationService;
+use App\Decorators\Student\StudentProfileService\CachedStudentProfileService;
+use App\Decorators\Student\StudentProfileService\LoggedStudentProfileService;
+use App\Decorators\Student\StudentSessionService\CachedStudentSessionService;
+use App\Decorators\Student\StudentSessionService\LoggedStudentSessionService;
+use App\Decorators\Student\StudentToolsService\CachedStudentToolsService;
+use App\Decorators\Student\StudentToolsService\LoggedStudentToolsService;
+use App\Interfaces\Admin\CourseServiceInterface;
+use App\Interfaces\Admin\EmployeeServiceInterface;
+use App\Interfaces\Admin\FinanceServiceInterface;
+use App\Interfaces\Admin\HomePageServiceInterface;
+use App\Interfaces\Admin\InstituteServiceInterface;
+use App\Interfaces\Admin\LanguageServiceInterface;
+use App\Interfaces\Admin\LibraryFileServiceInterface;
+use App\Interfaces\Admin\PayrollApprovalServiceInterface;
+use App\Interfaces\Admin\PayrollServiceInterface;
+use App\Interfaces\Admin\PlacementTestServiceInterface;
+use App\Interfaces\Admin\ProfileServiceInterface;
+use App\Interfaces\Admin\RemovedUserServiceInterface;
+use App\Interfaces\Admin\StudentServiceInterface;
+use App\Interfaces\Admin\WorkingHoursServiceInterface;
 use App\Interfaces\AuthServiceInterface;
+use App\Interfaces\FileStorageServiceInterface;
 use App\Interfaces\SecretaryInterfaces\Student_Management\ISecretaryGetAllStudents;
 use App\Interfaces\SecretaryInterfaces\Student_Management\ISecretaryViewStudentCard;
+use App\Interfaces\Student\StudentCatalogServiceInterface;
+use App\Interfaces\Student\StudentCourseServiceInterface;
+use App\Interfaces\Student\StudentExamServiceInterface;
+use App\Interfaces\Student\StudentNotificationServiceInterface;
+use App\Interfaces\Student\StudentProfileServiceInterface;
+use App\Interfaces\Student\StudentSessionServiceInterface;
+use App\Interfaces\Student\StudentToolsServiceInterface;
+use App\Services\Admin\CourseService;
+use App\Services\Admin\EmployeeService;
+use App\Services\Admin\FinanceService;
+use App\Services\Admin\HomePageService;
+use App\Services\Admin\InstituteService;
+use App\Services\Admin\LanguageService;
+use App\Services\Admin\LibraryFileService;
+use App\Services\Admin\PayrollApprovalService;
+use App\Services\Admin\PayrollService;
+use App\Services\Admin\PlacementTestService;
+use App\Services\Admin\ProfileService;
+use App\Services\Admin\RemovedUserService;
+use App\Services\Admin\StudentService;
+use App\Services\Admin\WorkingHoursService;
 use App\Services\AuthService;
-use App\Services\CourseService;
-use App\Services\EmployeeService;
-use App\Services\HomePageService;
-use App\Services\LanguageService;
+use App\Services\FileStorageService;
 use App\Services\SecretaryServices\Student_Management\SecretaryGetAllStudentsService;
 use App\Services\SecretaryServices\Student_Management\SecretaryViewStudentCardService;
-use App\Services\StudentService;
+use App\Services\Student\StudentCatalogService;
+use App\Services\Student\StudentCourseService;
+use App\Services\Student\StudentExamService;
+use App\Services\Student\StudentNotificationService;
+use App\Services\Student\StudentProfileService;
+use App\Services\Student\StudentSessionService;
+use App\Services\Student\StudentToolsService;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -29,52 +90,152 @@ class AppServiceProvider extends ServiceProvider
      * Register any application services.
      */
     public function register(): void
-    {        
+    {
         // Bind the Auth Interface to the concrete Service
         $this->app->bind(AuthServiceInterface::class, AuthService::class);
 
         $this->app->bind(EmployeeServiceInterface::class, EmployeeService::class);
 
         $this->app->bind(HomePageServiceInterface::class, HomePageService::class);
+
+        // Shared by every upload path (placement tests, avatars) — no decorators:
+        // filesystem writes are not worth caching and the disk driver logs its own errors.
+        $this->app->bind(FileStorageServiceInterface::class, FileStorageService::class);
+
         // When a Controller asks for CourseServiceInterface, assemble the AOP pipeline!
         $this->app->bind(CourseServiceInterface::class, function ($app) {
-            
+
             // 1. Instantiate the absolute core (The Database logic)
             $baseService = $app->make(CourseService::class);
-            
+
             // 2. Wrap it in the Caching Aspect
             $cachedService = new CachedCourseService($baseService);
-            
+
             // 3. Wrap the Caching Aspect in the Logging Aspect
             // The Controller will receive THIS outer layer.
             return new LoggedCourseService($cachedService);
-            
+
         });
+
         $this->app->bind(LanguageServiceInterface::class, LanguageService::class);
+
+        // Library: Logged(Cached(Base)), same pipeline shape as CourseService
+        $this->app->bind(LibraryFileServiceInterface::class, function ($app) {
+            return new LoggedLibraryFileService(
+                new CachedLibraryFileService($app->make(LibraryFileService::class))
+            );
+        });
+
+        $this->app->bind(PlacementTestServiceInterface::class, function ($app) {
+            return new LoggedPlacementTestService(
+                new CachedPlacementTestService($app->make(PlacementTestService::class))
+            );
+        });
+
+        // Settings
+        $this->app->bind(ProfileServiceInterface::class, function ($app) {
+            return new LoggedProfileService(
+                new CachedProfileService($app->make(ProfileService::class))
+            );
+        });
+
+        $this->app->bind(InstituteServiceInterface::class, function ($app) {
+            return new LoggedInstituteService(
+                new CachedInstituteService($app->make(InstituteService::class))
+            );
+        });
+
+        $this->app->bind(WorkingHoursServiceInterface::class, function ($app) {
+            return new LoggedWorkingHoursService(
+                new CachedWorkingHoursService($app->make(WorkingHoursService::class))
+            );
+        });
+
+        $this->app->bind(RemovedUserServiceInterface::class, function ($app) {
+            return new LoggedRemovedUserService(
+                new CachedRemovedUserService($app->make(RemovedUserService::class))
+            );
+        });
+
+        // Finance (stubbed data — see FinanceService)
+        $this->app->bind(FinanceServiceInterface::class, function ($app) {
+            return new LoggedFinanceService(
+                new CachedFinanceService($app->make(FinanceService::class))
+            );
+        });
         // Secretary bindings by Komy Abo Fakher.
         $this->app->bind(ISecretaryGetAllStudents::class, SecretaryGetAllStudentsService::class);
         $this->app->bind(ISecretaryViewStudentCard::class, SecretaryViewStudentCardService::class);
         $this->app->bind(StudentServiceInterface::class, StudentService::class);
-    }
 
+        $this->app->bind(PayrollServiceInterface::class, PayrollService::class);
+        $this->app->bind(PayrollApprovalServiceInterface::class, PayrollApprovalService::class);
+
+        /**
+         * ----------------------------------------------------------
+         *  Student role — Logged(Cached(Base)), same pipeline as Admin
+         * ----------------------------------------------------------
+         */
+        $this->app->bind(StudentCatalogServiceInterface::class, function ($app) {
+            return new LoggedStudentCatalogService(
+                new CachedStudentCatalogService($app->make(StudentCatalogService::class))
+            );
+        });
+
+        $this->app->bind(StudentCourseServiceInterface::class, function ($app) {
+            return new LoggedStudentCourseService(
+                new CachedStudentCourseService($app->make(StudentCourseService::class))
+            );
+        });
+
+        $this->app->bind(StudentExamServiceInterface::class, function ($app) {
+            return new LoggedStudentExamService(
+                new CachedStudentExamService($app->make(StudentExamService::class))
+            );
+        });
+
+        $this->app->bind(StudentSessionServiceInterface::class, function ($app) {
+            return new LoggedStudentSessionService(
+                new CachedStudentSessionService($app->make(StudentSessionService::class))
+            );
+        });
+
+        $this->app->bind(StudentProfileServiceInterface::class, function ($app) {
+            return new LoggedStudentProfileService(
+                new CachedStudentProfileService($app->make(StudentProfileService::class))
+            );
+        });
+
+        $this->app->bind(StudentToolsServiceInterface::class, function ($app) {
+            return new LoggedStudentToolsService(
+                new CachedStudentToolsService($app->make(StudentToolsService::class))
+            );
+        });
+
+        $this->app->bind(StudentNotificationServiceInterface::class, function ($app) {
+            return new LoggedStudentNotificationService(
+                new CachedStudentNotificationService($app->make(StudentNotificationService::class))
+            );
+        });
+    }
 
     public function boot(): void
     {
         //
     }
 }
-/*       
+/*
         $this->app->bind(CourseServiceInterface::class, function ($app) {
-            
+
             // 1. Instantiate the absolute core (The Database logic)
             $baseService = $app->make(CourseService::class);
-            
+
             // 2. Wrap it in the Caching Aspect
             $cachedService = new CachedCourseService($baseService);
-            
+
             // 3. Wrap the Caching Aspect in the Logging Aspect
             // The Controller will receive THIS outer layer.
             return new LoggedCourseService($cachedService);
-            
+
         });
 */

@@ -3,7 +3,8 @@
 namespace Tests\Unit;
 
 use PHPUnit\Framework\TestCase;
-// use App\Services\PaymentService; 
+
+// use App\Services\PaymentService;
 
 class PaymentCalculationTest extends TestCase
 {
@@ -13,6 +14,7 @@ class PaymentCalculationTest extends TestCase
      */
     /**
      * @test
+     *
      * @group future
      */
     public function test_it_calculates_correct_remaining_balance_after_down_payment(): void
@@ -20,11 +22,11 @@ class PaymentCalculationTest extends TestCase
         // 1. Arrange (Set up the data)
         $totalCourseFee = 100.00;
         $downPayment = 50.00;
-        
+
         // 2. Act (Call your service method)
         // $paymentService = new PaymentService();
         // $remainingBalance = $paymentService->calculateRemaining($totalCourseFee, $downPayment);
-        
+
         // Simulating the service logic for this example
         $remainingBalance = $totalCourseFee - $downPayment;
 

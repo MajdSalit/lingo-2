@@ -6,58 +6,62 @@ use App\Interfaces\AuthServiceInterface;
 use App\Models\User;
 use App\Notifications\NewDeviceLoginAlert;
 use Illuminate\Support\Facades\Auth;
+use Laravel\Sanctum\PersonalAccessToken;
 use Override;
 
-class AuthService implements AuthServiceInterface{
+class AuthService implements AuthServiceInterface
+{
     #[Override]
     public function login(array $data): ?string
     {
-        //trying to authenticate based on the password and email provided from the user 
-        if (!Auth::attempt(['email' => $data['email'], 'password' => $data['password']])) {
-            return null; 
+        // trying to authenticate based on the password and email provided from the user
+        if (! Auth::attempt(['email' => $data['email'], 'password' => $data['password']])) {
+            return null;
         }
-        //getting the user
-        /** @var \App\Models\User $user */
+        // getting the user
+        /** @var User $user */
         $user = Auth::user();
 
-        //checking if the user is active before the actuall login 
-        if (!$user->is_active) {
+        // checking if the user is active before the actuall login
+        if (! $user->is_active) {
             Auth::logout();
-            return null; 
+
+            return null;
         }
 
-        //constructing the token name 
-        $tokenName = $data['device_name'] . ' | ' . $data['device_uuid'];
+        // constructing the token name
+        $tokenName = $data['device_name'].' | '.$data['device_uuid'];
 
-        //finding old tokens for the same device and deleting them 
+        // finding old tokens for the same device and deleting them
         $user->tokens()->where('device_id', $data['device_uuid'])->delete();
 
-        //creating a new access token for the user
+        // creating a new access token for the user
         $newAccessToken = $user->createToken($data['device_name']);
 
-        //Injecting the device uuuid to the personal access tokens table
+        // Injecting the device uuuid to the personal access tokens table
         $newAccessToken->accessToken->forceFill([
-            'device_id' => $data['device_uuid']
+            'device_id' => $data['device_uuid'],
         ])->save();
 
-        //notifying the user of the login
+        // notifying the user of the login
         $user->notify(new NewDeviceLoginAlert(
             $data['device_name'],
             now()->format('Y-m-d H:i:s')
         ));
-        //returning the token 
+
+        // returning the token
         return $newAccessToken->plainTextToken;
     }
 
     #[Override]
     public function logout(): bool
     {
-        /** @var \App\Models\User $user */
-        $user=Auth::user();
+        /** @var User $user */
+        $user = Auth::user();
 
-        if($user && $user->currentAccessToken()){
-            //Tell Intelephense exactly what class this token actually is
-            /** @var \Laravel\Sanctum\PersonalAccessToken $token */
+        if ($user && $user->currentAccessToken()) {
+            // Tell Intelephense exactly what class this token actually is
+            /** @var PersonalAccessToken $token */
             $token = $user->currentAccessToken();
 
             $token->delete();

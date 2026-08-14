@@ -1,0 +1,1675 @@
+{
+  "info": {
+    "_postman_id": "2dd44a9e-14a5-4afc-a4ce-5735a113aea1",
+    "name": "5-Student (Lingo backend)",
+    "description": "Student role — 21 endpoints, aligned with the Laravel implementation.\n\nCHANGES FROM THE ORIGINAL CDC:\n- Host is {{base_url}} (default http://localhost), not api.lingo.com.\n- Every path is kebab-case under /api/v1/. The CDC's literal spaces\n  ('Book _appointment', 'renew_ course', 'course_ id') are gone, and\n  /api/faculty and /api/languages moved under /api/v1/.\n- Response envelope is {status, message, data} — NOT {success,...}.\n- All keys in requests and responses are snake_case.\n- Every route sits behind auth:sanctum. Run 'Login (get token)' first;\n  it writes {{token}} automatically.\n- Creates return 201 (book-appointment, renew-course,\n  international-exam-request, book-session).\n- Accept: application/json is required, or Laravel returns HTML errors.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "item": [
+    {
+      "name": "Login (get token)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Saves the token into the collection variable used by every other request.",
+              "const res = pm.response.json();",
+              "if (res.token) { pm.collectionVariables.set('token', res.token); }",
+              "else if (res.data && res.data.token) { pm.collectionVariables.set('token', res.data.token); }"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json",
+            "type": "text"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"student@linguaphone.com\",\n  \"password\": \"password\",\n  \"device_name\": \"Postman\",\n  \"device_uuid\": \"postman-local-001\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{base_url}}/api/login",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "login"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": [
+        {
+          "name": "Login — Success",
+          "originalRequest": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"student@linguaphone.com\",\n  \"password\": \"password\",\n  \"device_name\": \"Postman\",\n  \"device_uuid\": \"postman-local-001\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/login",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "login"
+              ]
+            }
+          },
+          "status": "OK",
+          "code": 200,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "cookie": [],
+          "body": "{\n  \"status\": true,\n  \"message\": \"Logged in successfully\",\n  \"token\": \"1|aS5nox0yhqBOY4bHzppGhPhLKjZaT3IrSJNctnHC\"\n}"
+        }
+      ]
+    },
+    {
+      "name": "Get Featured Courses",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/courses",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "courses"
+          ]
+        }
+      },
+      "response": [
+        {
+          "name": "Get Featured Courses — Success",
+          "originalRequest": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/courses",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "courses"
+              ]
+            }
+          },
+          "status": "OK",
+          "code": 200,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "cookie": [],
+          "body": "{\n  \"status\": true,\n  \"message\": \"Featured courses retrieved successfully.\",\n  \"data\": [\n    {\n      \"id\": 101,\n      \"badge\": \"INTENSIVE\",\n      \"level\": \"B2\",\n      \"title\": \"Advanced English\",\n      \"description\": \"Master the nuances of professional English communication...\",\n      \"duration\": \"12 Weeks\",\n      \"sessions\": \"28 Sessions\",\n      \"image\": null,\n      \"color\": \"#8B5CF6\",\n      \"instructors\": [\n        {\n          \"id\": 201,\n          \"name\": \"Sarah Jenkins\",\n          \"role\": \"Instructor\",\n          \"image\": null\n        }\n      ]\n    }\n  ]\n}"
+        }
+      ]
+    },
+    {
+      "name": "Get Faculty Members",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/faculty",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "faculty"
+          ]
+        }
+      },
+      "response": [
+        {
+          "name": "Get Faculty Members — Success",
+          "originalRequest": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/faculty",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "faculty"
+              ]
+            }
+          },
+          "status": "OK",
+          "code": 200,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "cookie": [],
+          "body": "{\n  \"status\": true,\n  \"message\": \"Faculty members retrieved successfully.\",\n  \"data\": [\n    {\n      \"id\": 201,\n      \"name\": \"Sarah Jenkins\",\n      \"role\": \"Instructor\",\n      \"bio\": \"Experienced instructor at Linguaphone.\",\n      \"languages\": [\n        \"English\"\n      ],\n      \"image\": null,\n      \"bg_color\": \"#FEF3C7\"\n    }\n  ]\n}"
+        }
+      ]
+    },
+    {
+      "name": "Get Languages",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/languages",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "languages"
+          ]
+        }
+      },
+      "response": [
+        {
+          "name": "Get Languages — Success",
+          "originalRequest": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/languages",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "languages"
+              ]
+            }
+          },
+          "status": "OK",
+          "code": 200,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "cookie": [],
+          "body": "{\n  \"status\": true,\n  \"message\": \"Languages retrieved successfully.\",\n  \"data\": [\n    {\n      \"id\": 1,\n      \"name\": \"English\",\n      \"flag\": \"🇬🇧\",\n      \"courses\": \"12\"\n    },\n    {\n      \"id\": 3,\n      \"name\": \"French\",\n      \"flag\": \"🇫🇷\",\n      \"courses\": \"9\"\n    }\n  ]\n}"
+        }
+      ]
+    },
+    {
+      "name": "Get Working Hours",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/working-hours",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "working-hours"
+          ]
+        }
+      },
+      "response": [
+        {
+          "name": "Get Working Hours — Success",
+          "originalRequest": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/working-hours",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "working-hours"
+              ]
+            }
+          },
+          "status": "OK",
+          "code": 200,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "cookie": [],
+          "body": "{\n  \"status\": true,\n  \"message\": \"Institute working hours retrieved successfully.\",\n  \"data\": {\n    \"working_hours\": {\n      \"start\": \"10:00\",\n      \"end\": \"18:00\"\n    },\n    \"weekly_schedule\": [\n      {\n        \"day\": \"Sunday\",\n        \"open\": true,\n        \"hours\": \"10:00 - 18:00\"\n      },\n      {\n        \"day\": \"Friday\",\n        \"open\": false,\n        \"hours\": \"CLOSED\"\n      }\n    ]\n  }\n}"
+        }
+      ]
+    },
+    {
+      "name": "Get My Enrolled Courses",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/courses/my-courses",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "courses",
+            "my-courses"
+          ]
+        }
+      },
+      "response": [
+        {
+          "name": "Get My Enrolled Courses — Success",
+          "originalRequest": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/courses/my-courses",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "courses",
+                "my-courses"
+              ]
+            }
+          },
+          "status": "OK",
+          "code": 200,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "cookie": [],
+          "body": "{\n  \"status\": true,\n  \"message\": \"My enrolled courses retrieved successfully.\",\n  \"data\": [\n    {\n      \"id\": 101,\n      \"title\": \"Advanced English B2\",\n      \"level\": \"B2\",\n      \"level_color\": \"#8B5CF6\",\n      \"schedule\": \"Tue & Thu, 4:00 PM - 6:00 PM\",\n      \"instructor\": \"Julian Vance\",\n      \"progress\": 0.75,\n      \"image\": null\n    }\n  ]\n}"
+        }
+      ]
+    },
+    {
+      "name": "Get My Course Details",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/my-course-details?course_id=37",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "my-course-details"
+          ],
+          "query": [
+            {
+              "key": "course_id",
+              "value": "37"
+            }
+          ]
+        }
+      },
+      "response": [
+        {
+          "name": "Get My Course Details — Success",
+          "originalRequest": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/my-course-details?course_id=37",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "my-course-details"
+              ],
+              "query": [
+                {
+                  "key": "course_id",
+                  "value": "37"
+                }
+              ]
+            }
+          },
+          "status": "OK",
+          "code": 200,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "cookie": [],
+          "body": "{\n  \"status\": true,\n  \"message\": \"Course details retrieved successfully.\",\n  \"follow_up\": true,\n  \"data\": {\n    \"attendance\": [\n      {\n        \"id\": 1,\n        \"date\": \"2026-08-01\",\n        \"topic\": \"Majd Salit\",\n        \"status\": \"attended\"\n      },\n      {\n        \"id\": 2,\n        \"date\": \"2026-08-04\",\n        \"topic\": \"Komay Abo Fakher\",\n        \"status\": \"absent\"\n      }\n    ],\n    \"library\": {\n      \"documents\": [\n        {\n          \"id\": 1,\n          \"name\": \"Grammar Handbook.pdf\",\n          \"description\": \"Course material\",\n          \"size\": \"2.5MB\",\n          \"type\": \"pdf\",\n          \"url\": \"http://localhost/storage/library/1-Grammar Handbook.pdf\",\n          \"icon\": \"picture_as_pdf\",\n          \"color\": \"#EF4444\"\n        }\n      ],\n      \"audio_recordings\": [\n        {\n          \"id\": 2,\n          \"name\": \"Pronunciation Practice Audio.mp3\",\n          \"description\": \"Course material\",\n          \"size\": \"15.2MB\",\n          \"type\": \"audio\",\n          \"url\": \"http://localhost/storage/library/1-Pronunciation.mp3\",\n          \"icon\": \"audio_file\",\n          \"color\": \"#3B82F6\"\n        }\n      ]\n    }\n  }\n}"
+        }
+      ]
+    },
+    {
+      "name": "Get Completed Courses",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/courses-completed",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "courses-completed"
+          ]
+        }
+      },
+      "response": [
+        {
+          "name": "Get Completed Courses — Success",
+          "originalRequest": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/courses-completed",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "courses-completed"
+              ]
+            }
+          },
+          "status": "OK",
+          "code": 200,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "cookie": [],
+          "body": "{\n  \"status\": true,\n  \"message\": \"Completed courses retrieved successfully.\",\n  \"data\": {\n    \"courses\": [\n      {\n        \"id\": 1,\n        \"title\": \"Advanced English B2\",\n        \"completed_date\": \"Oct 12, 2023\",\n        \"grade\": 85,\n        \"language\": \"English\"\n      }\n    ]\n  }\n}"
+        }
+      ]
+    },
+    {
+      "name": "Book Appointment (enrol)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json",
+            "type": "text"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/book-appointment",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "book-appointment"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"course_id\": 37\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": [
+        {
+          "name": "Book Appointment (enrol) — Success",
+          "originalRequest": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/book-appointment",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "book-appointment"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"course_id\": 37\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "status": "Created",
+          "code": 201,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "cookie": [],
+          "body": "{\n  \"status\": true,\n  \"message\": \"Enrolled in course successfully.\"\n}"
+        }
+      ]
+    },
+    {
+      "name": "Renew Course Subscription",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/renew-course?course_id=37",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "renew-course"
+          ],
+          "query": [
+            {
+              "key": "course_id",
+              "value": "37"
+            }
+          ]
+        }
+      },
+      "response": [
+        {
+          "name": "Renew Course Subscription — Success",
+          "originalRequest": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/renew-course?course_id=37",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "renew-course"
+              ],
+              "query": [
+                {
+                  "key": "course_id",
+                  "value": "37"
+                }
+              ]
+            }
+          },
+          "status": "Created",
+          "code": 201,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "cookie": [],
+          "body": "{\n  \"status\": true,\n  \"message\": \"Course subscription renewed successfully.\"\n}"
+        }
+      ]
+    },
+    {
+      "name": "Get Exam Questions",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/exams/questions?course_id=37",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "exams",
+            "questions"
+          ],
+          "query": [
+            {
+              "key": "course_id",
+              "value": "37"
+            }
+          ]
+        }
+      },
+      "response": [
+        {
+          "name": "Get Exam Questions — Success",
+          "originalRequest": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/exams/questions?course_id=37",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "exams",
+                "questions"
+              ],
+              "query": [
+                {
+                  "key": "course_id",
+                  "value": "37"
+                }
+              ]
+            }
+          },
+          "status": "OK",
+          "code": 200,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "cookie": [],
+          "body": "{\n  \"status\": true,\n  \"message\": \"Exam questions retrieved successfully.\",\n  \"data\": {\n    \"exam_id\": 37,\n    \"exam_title\": \"Course Assessment\",\n    \"total_questions\": 2,\n    \"questions\": [\n      {\n        \"id\": 1,\n        \"category\": \"General\",\n        \"question\": \"Identify the correct conditional structure for a hypothetical past situation.\",\n        \"quote\": null,\n        \"options\": [\n          {\n            \"id\": \"A\",\n            \"text\": \"had have\"\n          },\n          {\n            \"id\": \"B\",\n            \"text\": \"had had\"\n          },\n          {\n            \"id\": \"C\",\n            \"text\": \"would have had\"\n          },\n          {\n            \"id\": \"D\",\n            \"text\": \"had\"\n          }\n        ],\n        \"correct_answer\": \"B\"\n      }\n    ]\n  }\n}"
+        }
+      ]
+    },
+    {
+      "name": "Submit Exam Answers",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json",
+            "type": "text"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/exams/submit",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "exams",
+            "submit"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"exam_id\": 37,\n  \"answers\": [\n    {\n      \"question_id\": 1,\n      \"selected_option\": \"B\"\n    },\n    {\n      \"question_id\": 2,\n      \"selected_option\": \"B\"\n    }\n  ],\n  \"time_taken_seconds\": 1200\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": [
+        {
+          "name": "Submit Exam Answers — Success",
+          "originalRequest": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/exams/submit",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "exams",
+                "submit"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"exam_id\": 37,\n  \"answers\": [\n    {\n      \"question_id\": 1,\n      \"selected_option\": \"B\"\n    },\n    {\n      \"question_id\": 2,\n      \"selected_option\": \"B\"\n    }\n  ],\n  \"time_taken_seconds\": 1200\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "status": "OK",
+          "code": 200,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "cookie": [],
+          "body": "{\n  \"status\": true,\n  \"message\": \"Exam submitted successfully.\"\n}"
+        }
+      ]
+    },
+    {
+      "name": "International Exam Request",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json",
+            "type": "text"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/international-exam-request",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "international-exam-request"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"course_id\": 37\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": [
+        {
+          "name": "International Exam Request — Success",
+          "originalRequest": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/international-exam-request",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "international-exam-request"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"course_id\": 37\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "status": "Created",
+          "code": 201,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "cookie": [],
+          "body": "{\n  \"status\": true,\n  \"message\": \"International exam request submitted successfully.\"\n}"
+        }
+      ]
+    },
+    {
+      "name": "Get Booked Sessions",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/booked-sessions",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "booked-sessions"
+          ]
+        }
+      },
+      "response": [
+        {
+          "name": "Get Booked Sessions — Success",
+          "originalRequest": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/booked-sessions",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "booked-sessions"
+              ]
+            }
+          },
+          "status": "OK",
+          "code": 200,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "cookie": [],
+          "body": "{\n  \"status\": true,\n  \"message\": \"Booked sessions retrieved successfully.\",\n  \"data\": {\n    \"sessions\": [\n      {\n        \"id\": 1,\n        \"title\": \"Advanced English B2\",\n        \"instructor\": \"Ahmed Alsayed\",\n        \"date\": \"2026-08-15\",\n        \"time\": \"10:00\",\n        \"type\": \"virtual\",\n        \"status\": \"upcoming\",\n        \"location\": null,\n        \"zoom_link\": null\n      },\n      {\n        \"id\": 2,\n        \"title\": \"Business French\",\n        \"instructor\": \"Marie Duval\",\n        \"date\": \"2026-08-17\",\n        \"time\": \"16:00\",\n        \"type\": \"on-site\",\n        \"status\": \"upcoming\",\n        \"location\": null,\n        \"zoom_link\": null\n      }\n    ]\n  }\n}"
+        }
+      ]
+    },
+    {
+      "name": "Get Session Instructors",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/session-instructors?course_id=37",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "session-instructors"
+          ],
+          "query": [
+            {
+              "key": "course_id",
+              "value": "37"
+            }
+          ]
+        }
+      },
+      "response": [
+        {
+          "name": "Get Session Instructors — Success",
+          "originalRequest": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/session-instructors?course_id=37",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "session-instructors"
+              ],
+              "query": [
+                {
+                  "key": "course_id",
+                  "value": "37"
+                }
+              ]
+            }
+          },
+          "status": "OK",
+          "code": 200,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "cookie": [],
+          "body": "{\n  \"status\": true,\n  \"message\": \"Available instructors retrieved successfully.\",\n  \"data\": {\n    \"course_id\": 37,\n    \"course_title\": \"Advanced English B2\",\n    \"instructors\": [\n      {\n        \"id\": 1,\n        \"name\": \"Ahmed Alsayed\"\n      },\n      {\n        \"id\": 2,\n        \"name\": \"Marie Duval\"\n      }\n    ]\n  }\n}"
+        }
+      ]
+    },
+    {
+      "name": "Get Instructor Schedule",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/instructor-schedule?instructor_id=2",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "instructor-schedule"
+          ],
+          "query": [
+            {
+              "key": "instructor_id",
+              "value": "2"
+            }
+          ]
+        }
+      },
+      "response": [
+        {
+          "name": "Get Instructor Schedule — Success",
+          "originalRequest": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/instructor-schedule?instructor_id=2",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "instructor-schedule"
+              ],
+              "query": [
+                {
+                  "key": "instructor_id",
+                  "value": "2"
+                }
+              ]
+            }
+          },
+          "status": "OK",
+          "code": 200,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "cookie": [],
+          "body": "{\n  \"status\": true,\n  \"message\": \"Instructor availability retrieved successfully.\",\n  \"data\": {\n    \"instructor_id\": 2,\n    \"instructor_name\": \"Ahmed Alsayed\",\n    \"available_slots\": [\n      {\n        \"date\": \"2026-08-17\",\n        \"day_name\": \"Monday\",\n        \"times\": [\n          \"08:00\",\n          \"09:00\",\n          \"10:00\",\n          \"11:00\"\n        ]\n      }\n    ],\n    \"unavailable_dates\": [\n      \"2026-08-27\",\n      \"2026-09-01\"\n    ]\n  }\n}"
+        }
+      ]
+    },
+    {
+      "name": "Book a Session",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json",
+            "type": "text"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/book-session",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "book-session"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"course_id\": 37,\n  \"instructor_id\": 2,\n  \"date\": \"2026-08-20\",\n  \"time\": \"10:00\",\n  \"session_type\": \"virtual\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": [
+        {
+          "name": "Book a Session — Success",
+          "originalRequest": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/book-session",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "book-session"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"course_id\": 37,\n  \"instructor_id\": 2,\n  \"date\": \"2026-08-20\",\n  \"time\": \"10:00\",\n  \"session_type\": \"virtual\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "status": "Created",
+          "code": 201,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "cookie": [],
+          "body": "{\n  \"status\": true,\n  \"message\": \"Booking created successfully.\",\n  \"data\": {\n    \"booking\": {\n      \"id\": 1001,\n      \"title\": \"Advanced English B2\",\n      \"instructor\": \"Ahmed Alsayed\",\n      \"date\": \"2026-08-20\",\n      \"time\": \"10:00\",\n      \"type\": \"virtual\",\n      \"status\": \"upcoming\",\n      \"location\": null,\n      \"zoom_link\": null\n    }\n  }\n}"
+        }
+      ]
+    },
+    {
+      "name": "Get Profile",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/profile",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "profile"
+          ]
+        }
+      },
+      "response": [
+        {
+          "name": "Get Profile — Success",
+          "originalRequest": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/profile",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "profile"
+              ]
+            }
+          },
+          "status": "OK",
+          "code": 200,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "cookie": [],
+          "body": "{\n  \"status\": true,\n  \"message\": \"User profile retrieved successfully.\",\n  \"data\": {\n    \"user\": {\n      \"id\": 501,\n      \"name\": \"Omar Khaled Alhadi\",\n      \"email\": \"omarhadie@email.com\",\n      \"phone\": \"+963 933 123 456\",\n      \"avatar\": null,\n      \"level\": \"Level B2 - Advanced\",\n      \"courses_completed\": 12\n    },\n    \"certificates\": [\n      {\n        \"id\": 1,\n        \"title\": \"Certificate of Completion\",\n        \"date\": \"18 Jan, 2025\"\n      }\n    ]\n  }\n}"
+        }
+      ]
+    },
+    {
+      "name": "Update Profile",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "key": "first_name",
+              "value": "Omar",
+              "type": "text"
+            },
+            {
+              "key": "last_name",
+              "value": "Alhadi",
+              "type": "text"
+            },
+            {
+              "key": "phone_number",
+              "value": "+963 933 123 456",
+              "type": "text"
+            },
+            {
+              "key": "avatar",
+              "type": "file",
+              "src": [],
+              "description": "optional — jpg/jpeg/png, max 5MB"
+            }
+          ]
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/update-profile",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "update-profile"
+          ]
+        }
+      },
+      "response": [
+        {
+          "name": "Update Profile — Success",
+          "originalRequest": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "first_name",
+                  "value": "Omar",
+                  "type": "text"
+                },
+                {
+                  "key": "last_name",
+                  "value": "Alhadi",
+                  "type": "text"
+                },
+                {
+                  "key": "phone_number",
+                  "value": "+963 933 123 456",
+                  "type": "text"
+                },
+                {
+                  "key": "avatar",
+                  "type": "file",
+                  "src": [],
+                  "description": "optional — jpg/jpeg/png, max 5MB"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/update-profile",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "update-profile"
+              ]
+            }
+          },
+          "status": "OK",
+          "code": 200,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "cookie": [],
+          "body": "{\n  \"status\": true,\n  \"message\": \"Profile updated successfully.\"\n}"
+        }
+      ]
+    },
+    {
+      "name": "Get Tools",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/tools",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "tools"
+          ]
+        }
+      },
+      "response": [
+        {
+          "name": "Get Tools — Success",
+          "originalRequest": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/tools",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "tools"
+              ]
+            }
+          },
+          "status": "OK",
+          "code": 200,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "cookie": [],
+          "body": "{\n  \"status\": true,\n  \"message\": \"Tools data retrieved successfully.\",\n  \"data\": {\n    \"active_flashcard\": {\n      \"id\": 1,\n      \"card_number\": 12,\n      \"total_cards\": 45,\n      \"question\": \"What is the correct translation for 'Architectural Balance' in French?\",\n      \"options\": [\n        {\n          \"id\": \"A\",\n          \"text\": \"Equilibre architectural\"\n        },\n        {\n          \"id\": \"B\",\n          \"text\": \"Structure moderne\"\n        },\n        {\n          \"id\": \"C\",\n          \"text\": \"Design urbain\"\n        },\n        {\n          \"id\": \"D\",\n          \"text\": \"Esthétique spatiale\"\n        }\n      ],\n      \"correct_answer\": \"A\",\n      \"correct_answer_text\": \"Equilibre architectural\"\n    },\n    \"class_summaries\": [\n      {\n        \"id\": 1,\n        \"date\": \"October 24, 2023\",\n        \"level\": \"B2\",\n        \"level_color\": \"#8B5CF6\",\n        \"title\": \"Business English Vocabulary\",\n        \"description\": \"In this session, we covered advanced terminology...\"\n      }\n    ]\n  }\n}"
+        }
+      ]
+    },
+    {
+      "name": "Get Notifications",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/notifications",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "notifications"
+          ]
+        }
+      },
+      "response": [
+        {
+          "name": "Get Notifications — Success",
+          "originalRequest": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/notifications",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "notifications"
+              ]
+            }
+          },
+          "status": "OK",
+          "code": 200,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "cookie": [],
+          "body": "{\n  \"status\": true,\n  \"message\": \"Notifications retrieved successfully.\",\n  \"data\": {\n    \"notifications\": [\n      {\n        \"id\": 1,\n        \"category\": \"Academic Updates\",\n        \"icon\": \"edit_note\",\n        \"title\": \"Notification\",\n        \"time\": \"5 minutes ago\",\n        \"description\": \"Your Advanced French Phonetics class starts in 5 minutes.\",\n        \"read\": false\n      }\n    ]\n  }\n}"
+        }
+      ]
+    },
+    {
+      "name": "Send FCM Token",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json",
+            "type": "text"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/fcm-token",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "fcm-token"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"fcm_token\": \"dKx3v9mNqRt5sLw2pYz8aBc4eFj6hGk1iJo0uMn7bOpQr9\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": [
+        {
+          "name": "Send FCM Token — Success",
+          "originalRequest": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/fcm-token",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "fcm-token"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fcm_token\": \"dKx3v9mNqRt5sLw2pYz8aBc4eFj6hGk1iJo0uMn7bOpQr9\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "status": "OK",
+          "code": 200,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "cookie": [],
+          "body": "{\n  \"status\": true,\n  \"message\": \"FCM token send successfully.\",\n  \"data\": {\n    \"user_id\": 501,\n    \"fcm_token\": \"dKx3v9mNqRt5sLw2pYz8aBc4eFj6hGk1iJo0uMn7bOpQr9\",\n    \"updated_at\": \"2026-08-12T18:03:00Z\"\n  }\n}"
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost",
+      "type": "string"
+    },
+    {
+      "key": "token",
+      "value": "",
+      "type": "string"
+    }
+  ]
+}

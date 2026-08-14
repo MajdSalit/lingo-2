@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Model;
 class AboutUsSection extends Model
 {
     use HasFactory;
-    
+
     protected $fillable = ['section_name', 'section_header', 'section_description'];
 
     protected $casts = [

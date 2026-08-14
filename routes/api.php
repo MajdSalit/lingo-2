@@ -1,12 +1,26 @@
 <?php
 
 use App\Http\Controllers\Api\AuthController;
-use App\Http\Controllers\Api\CourseController;
-use App\Http\Controllers\Api\EmployeeController;
-use App\Http\Controllers\Api\HomePageController;
-use App\Http\Controllers\Api\LanguageController;
+use App\Http\Controllers\Api\Admin\CourseController;
+use App\Http\Controllers\Api\Admin\EmployeeController;
+use App\Http\Controllers\Api\Admin\FinanceController;
+use App\Http\Controllers\Api\Admin\HomePageController;
+use App\Http\Controllers\Api\Admin\InstituteController;
+use App\Http\Controllers\Api\Admin\LanguageController;
+use App\Http\Controllers\Api\Admin\LibraryController;
+use App\Http\Controllers\Api\Admin\PayrollApprovalController;
+use App\Http\Controllers\Api\Admin\PayrollController;
+use App\Http\Controllers\Api\Admin\ProfileController;
+use App\Http\Controllers\Api\Admin\RemovedUserController;
 use App\Http\Controllers\Api\SecretaryController;
-use App\Http\Controllers\Api\StudentController;
+use App\Http\Controllers\Api\Student\CatalogController;
+use App\Http\Controllers\Api\Student\CourseController as StudentCourseController;
+use App\Http\Controllers\Api\Student\ExamController;
+use App\Http\Controllers\Api\Student\NotificationController;
+use App\Http\Controllers\Api\Student\ProfileController as StudentProfileController;
+use App\Http\Controllers\Api\Student\SessionController;
+use App\Http\Controllers\Api\Student\ToolsController;
+use App\Http\Controllers\Api\Admin\StudentController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
@@ -22,7 +36,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/getAllLanguages', [LanguageController::class, 'getAllLanguages']);
     
     // 1. Add Language
-    Route::post('/languages', [LanguageController::class, 'store']);
+    Route::post('/addLanguage', [LanguageController::class, 'store']);
 
     // 2. Delete Language
     Route::delete('/languages/{id}', [LanguageController::class, 'destroy']);
@@ -42,9 +56,110 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/students/{id}/notes', [StudentController::class, 'storeNote']);
 
     Route::get('/getAllStaff', [EmployeeController::class, 'getAllStaff']);
+
+    /**
+     * ----------------------------------------------------------
+     *  Admin > Library
+     * ----------------------------------------------------------
+     */
+    Route::get('/getAllLanguagesFiles', [LibraryController::class, 'getAllLanguagesFiles']);
+    Route::get('/getAllPlacementTestFiles', [LibraryController::class, 'getAllPlacementTestFiles']);
+    Route::post('/addTestFile', [LibraryController::class, 'addTestFile']);
+    Route::post('/editTestFile/{id}', [LibraryController::class, 'editTestFile']);
+    Route::delete('/deleteTestFile/{id}', [LibraryController::class, 'deleteTestFile']);
+
+    /**
+     * ----------------------------------------------------------
+     *  Admin > Settings
+     * ----------------------------------------------------------
+     */
+    Route::get('/getPersonalInformation', [ProfileController::class, 'getPersonalInformation']);
+    Route::post('/updatePersonalInformation', [ProfileController::class, 'updatePersonalInformation']);
+    Route::post('/updateAvatar', [ProfileController::class, 'updateAvatar']);
+
+    Route::get('/getInstituteInformation', [InstituteController::class, 'getInstituteInformation']);
+    Route::put('/updateInstituteInformation', [InstituteController::class, 'updateInstituteInformation']);
+
+    Route::get('/getInstituteWorkingHours', [InstituteController::class, 'getInstituteWorkingHours']);
+    Route::put('/editInstituteWorkingHours', [InstituteController::class, 'editInstituteWorkingHours']);
+
+    Route::get('/getAllRemovedUsers', [RemovedUserController::class, 'getAllRemovedUsers']);
+    Route::post('/activateRemovedUser/{id}', [RemovedUserController::class, 'activateRemovedUser']);
+
+
+    Route::get('/getAllInvoices', [FinanceController::class, 'getAllInvoices']);
+    Route::get('/getSalaries', [FinanceController::class, 'getSalaries']);
+    Route::patch('/editSalary/{employeeId}', [FinanceController::class, 'editSalary']);
+
+    /**
+     * ----------------------------------------------------------
+     *  Student role — 21 endpoints from the frontend CDC
+     * ----------------------------------------------------------
+     * Paths are cleaned from the CDC (which carries literal spaces in
+     * "Book _appointment", "renew_ course" and the "course_ id" query key)
+     * and all response/request keys are snake_case.
+     */
+    Route::prefix('v1')->group(function () {
+
+        // Catalog
+        Route::get('/courses', [CatalogController::class, 'featuredCourses']);
+        Route::get('/faculty', [CatalogController::class, 'faculty']);
+        Route::get('/languages', [CatalogController::class, 'languages']);
+        Route::get('/working-hours', [CatalogController::class, 'workingHours']);
+
+        // Courses
+        Route::get('/courses/my-courses', [StudentCourseController::class, 'myCourses']);
+        Route::get('/courses-completed', [StudentCourseController::class, 'completed']);
+        Route::get('/my-course-details', [StudentCourseController::class, 'details']);
+        Route::post('/book-appointment', [StudentCourseController::class, 'bookAppointment']);
+        Route::post('/renew-course', [StudentCourseController::class, 'renew']);
+
+        // Exams
+        Route::get('/exams/questions', [ExamController::class, 'questions']);
+        Route::post('/exams/submit', [ExamController::class, 'submit']);
+        Route::post('/international-exam-request', [ExamController::class, 'internationalRequest']);
+
+        // Sessions
+        Route::get('/booked-sessions', [SessionController::class, 'booked']);
+        Route::get('/session-instructors', [SessionController::class, 'instructors']);
+        Route::get('/instructor-schedule', [SessionController::class, 'instructorSchedule']);
+        Route::post('/book-session', [SessionController::class, 'book']);
+
+        // Profile
+        Route::get('/profile', [StudentProfileController::class, 'show']);
+        // PUT is what the contract documents, but PHP does not populate $_FILES on PUT,
+        // so the avatar upload only works over POST. Both verbs hit the same handler.
+        Route::match(['put', 'post'], '/update-profile', [StudentProfileController::class, 'update']);
+
+        // Tools
+        Route::get('/tools', [ToolsController::class, 'index']);
+
+        // Notifications
+        Route::get('/notifications', [NotificationController::class, 'index']);
+        Route::post('/fcm-token', [NotificationController::class, 'storeFcmToken']);
+    });
+
 });
 
+/**
+ * ----------------------------------------------------------
+ *  Payroll — DISABLED 2026-08-09
+ * ----------------------------------------------------------
+ * Parked pending a team decision on the approval flow (rejection +
+ * resubmission has no representation in the current schema).
+ *
+ * Do not re-enable as-is: all three were broken. The route method names
+ * don't exist on the controllers, PayrollApprovalService doesn't implement
+ * PayrollApprovalServiceInterface (fatal on autoload), PayrollService
+ * eager-loads a non-existent `teacher.user` relation, the archive PDF is
+ * never written (dompdf absent), and these routes sat outside the
+ * auth:sanctum group above.
+ */
+// Route::get('/payrolls', [PayrollController::class, 'getMonthlyOverview']);
 
+// Route::patch('/payrolls/approve', [PayrollApprovalController::class, 'approveMonth']);
+
+// Route::get('/finance/payrolls/archive/{year}/{month}', [PayrollController::class, 'downloadArchive']);
 /*used for testing the data laravel recieves from jmeter requests
 //guide on using this API:
 1-first of all you point the jmeter request on this API 
@@ -72,3 +187,4 @@ Route::get('/Dashboard',[SecretaryController::class, 'getDashboard']);//->middle
 Route::get('/getAllStudents',[SecretaryController::class, 'getAllStudents']);//->middleware('auth:sanctum');
 Route::post('/viewStudentCard',[SecretaryController::class, 'viewStudentCard']);//->middleware('auth:sanctum');
 // sessions management
+

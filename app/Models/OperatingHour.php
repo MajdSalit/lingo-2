@@ -10,10 +10,9 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 
 class OperatingHour extends Model
 {
-    use HasFactory, SoftDeletes, BelongsToBranch;
-    
-    protected $fillable = ['day', 'open_hour', 'close_hour', 'isClosed'];
+    use BelongsToBranch, HasFactory, SoftDeletes;
 
+    protected $fillable = ['branch_id', 'day', 'open_hour', 'close_hour', 'is_closed'];
 
     protected $casts = [
         'day' => DayOfWeek::class,

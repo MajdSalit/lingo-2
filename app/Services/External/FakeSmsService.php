@@ -1,4 +1,5 @@
 <?php
+
 namespace App\Services\External;
 
 use App\Interfaces\SmsProviderInterface;
@@ -9,6 +10,7 @@ class FakeSmsService implements SmsProviderInterface
     public function sendSms(string $phoneNumber, string $message): bool
     {
         Log::info("FAKE SMS SENT TO: {$phoneNumber}. Message: {$message}");
+
         return true;
     }
 }

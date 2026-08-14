@@ -12,15 +12,16 @@ class StudentBlacklist extends Model
     protected $fillable = [
         'admin_id',
         'student_id',
-        'reason'
+        'reason',
     ];
 
-    public function student(){
+    public function student()
+    {
         return $this->belongsTo(Student::class);
     }
 
-    public function employee(){
+    public function employee()
+    {
         return $this->belongsTo(Employee::class, 'admin_id');
     }
-    
 }

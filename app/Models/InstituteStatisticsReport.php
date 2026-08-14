@@ -10,7 +10,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 
 class InstituteStatisticsReport extends Model
 {
-    use HasFactory, SoftDeletes, BelongsToBranch;
+    use BelongsToBranch, HasFactory, SoftDeletes;
 
     protected $fillable = [
         'branch_id',

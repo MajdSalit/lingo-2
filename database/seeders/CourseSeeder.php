@@ -10,7 +10,6 @@ class CourseSeeder extends Seeder
     public function run(): void
     {
 
-
         $languages = DB::table('languages')->pluck('id');
         $levels = DB::table('levels')->pluck('id');
         $branches = DB::table('branches')->pluck('id');
@@ -32,12 +31,11 @@ class CourseSeeder extends Seeder
                         'session_count' => 25,
                         'contract' => 'http://dummyURL.com',
                         'created_at' => now(),
-                        'updated_at' => now()
+                        'updated_at' => now(),
                     ];
                 }
             }
         }
-
 
         DB::table('courses')->insert($courses);
     }

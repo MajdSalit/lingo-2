@@ -6,36 +6,44 @@ use App\Enums\TreasuryLogType;
 use App\Traits\BelongsToBranch;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\MorphTo;
 
 class MainTreasuryLog extends Model
 {
-    use HasFactory, SoftDeletes, BelongsToBranch;
+    use BelongsToBranch, HasFactory;
+
+    protected $table = 'main_treasury_logs';
 
     protected $fillable = [
         'branch_id',
+        'treasury_id',
+        'employee_id',
+        'transaction_type',
         'amount',
-        'amount_foreign_currency',
-        'type',
         'description',
-        'balance',
+        'source_type',
+        'source_id',
     ];
 
     protected $casts = [
-        // Cast the database string back into our strict PHP Enum object
-        'type' => TreasuryLogType::class,
-        
-        // Cast financial strings from MySQL into precise PHP decimals (floats)
+        'transaction_type' => TreasuryLogType::class,
         'amount' => 'decimal:2',
-        'amount_foreign_currency' => 'decimal:2',
-        'balance' => 'decimal:2',
+        'transaction_type' => 'string',
     ];
 
-    /**
-     * Relationship: Which branch does this treasury log belong to?
-     */
-    public function branch()
+    public function treasury(): BelongsTo
     {
-        return $this->belongsTo(Branch::class);
+        return $this->belongsTo(MainTreasury::class, 'treasury_id');
+    }
+
+    public function executedBy(): BelongsTo
+    {
+        return $this->belongsTo(Employee::class, 'employee_id');
+    }
+
+    public function source(): MorphTo
+    {
+        return $this->morphTo();
     }
 }

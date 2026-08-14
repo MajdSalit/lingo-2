@@ -14,16 +14,17 @@ return new class extends Migration
         Schema::create('employees', function (Blueprint $table) {
             $table->id();
             $table->foreignId('user_id')->constrained('users')->cascadeOnDelete();
-            
+
             // Multi-Tenancy: Which branch does this employee work at?
             $table->foreignId('branch_id')->constrained('branches')->restrictOnDelete();
 
-            $table->enum('status', ['resignated','working','expelled'])->default('working');
+            $table->enum('status', ['resignated', 'working', 'expelled'])->default('working');
             $table->string('job_title')->nullable();
             $table->timestamps();
             $table->softDeletes();
         });
     }
+
     /**
      * Reverse the migrations.
      */

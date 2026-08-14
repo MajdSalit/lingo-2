@@ -26,7 +26,7 @@ class RouteServiceProvider extends ServiceProvider
     {
         // --- ENTERPRISE RATE LIMITER WITH WHITELIST ---
         RateLimiter::for('api', function (Request $request) {
-            
+
             // 1. Fetch and clean the whitelist from the configuration (set in config/app.php)
             $whitelistString = config('app.rate_limit_whitelist', '');
             $whitelist = array_filter(array_map('trim', explode(',', $whitelistString)));

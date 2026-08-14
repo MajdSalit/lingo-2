@@ -1,15 +1,20 @@
 <?php
+
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Branch extends Model
 {
     use HasFactory, SoftDeletes;
 
-    protected $fillable = ['name', 'area_id', 'phone', 'is_active'];
+    protected $fillable = [
+        'name', 'area_id', 'phone', 'is_active',
+        'email', 'landline_number', 'address', 'description',
+    ];
 
     // The physical location of the branch
     public function area()
@@ -32,4 +37,36 @@ class Branch extends Model
         return $this->hasMany(OperatingHour::class);
     }
 
+    public function placement()
+    {
+        return $this->hasMany(PlacementTest::class);
+    }
+
+    public function libraryFile()
+    {
+        return $this->hasMany(LibraryFile::class);
+    }
+
+    public function libraryDirectory()
+    {
+        return $this->hasMany(libraryDirectory::class);
+    }
+
+    public function treasuries(): HasMany
+    {
+        return $this->hasMany(MainTreasury::class, 'branch_id');
+    }
+
+    /**
+     * All treasury transactions that occurred within this branch.
+     */
+    public function treasuryLogs(): HasMany
+    {
+        return $this->hasMany(MainTreasuryLog::class, 'branch_id');
+    }
+
+    public function teacherPayrolls(): HasMany
+    {
+        return $this->hasMany(TeacherPayroll::class, 'branch_id');
+    }
 }

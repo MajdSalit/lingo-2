@@ -16,10 +16,10 @@ return new class extends Migration
             $table->foreignId('permission_id')->constrained('permissions')->cascadeOnDelete();
             $table->foreignId('role_id')->constrained('roles')->cascadeOnDelete();
             $table->boolean('is_core_permission')->default(1);
-            
+
             // Ensure a role cannot be assigned the exact same permission twice
             $table->unique(['permission_id', 'role_id']);
-            
+
             $table->timestamps();
         });
     }

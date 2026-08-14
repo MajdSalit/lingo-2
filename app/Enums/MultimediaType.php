@@ -6,6 +6,7 @@ enum MultimediaType: string
 {
     case IMAGE = 'image';
     case VIDEO = 'video';
+    case AUDIO = 'audio';
 
     public static function values(): array
     {

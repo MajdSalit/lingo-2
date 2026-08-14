@@ -7,7 +7,6 @@ use Illuminate\Support\Facades\DB;
 
 class LanguageSeeder extends Seeder
 {
-
     public function run(): void
     {
 
@@ -15,7 +14,7 @@ class LanguageSeeder extends Seeder
 
             ['name' => 'English'],
             ['name' => 'German'],
-            ['name' => 'French']
+            ['name' => 'French'],
 
         ];
 

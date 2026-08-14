@@ -3,29 +3,32 @@
 namespace App\Traits;
 
 use App\Models\Branch;
+use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
+
 /**
  * @method static void addGlobalScope(string $identifier, \Closure $scope)
  * @method \Illuminate\Database\Eloquent\Relations\BelongsTo belongsTo(string $related, string $foreignKey = null, string $ownerKey = null, string $relation = null)
- * @mixin \Illuminate\Database\Eloquent\Model
+ *
+ * @mixin Model
  */
-
 trait BelongsToBranch
 {
     protected static function bootBelongsToBranch()
     {
         static::addGlobalScope('branch', function (Builder $builder) {
-            
+
             if (auth()->check()) {
-                /** @var \App\Models\User $user */
+                /** @var User $user */
                 $user = auth()->user();
 
                 // 1. Defensively check if the relation is in RAM
                 if (! $user->relationLoaded('employee')) {
-                    
+
                     // 2. Query strictly using the method (), bypassing magic properties
                     $employeeProfile = $user->employee()->withoutGlobalScopes()->first();
-                    
+
                     // 3. Cache it in the model's relation array
                     $user->setRelation('employee', $employeeProfile);
                 }
@@ -35,7 +38,9 @@ trait BelongsToBranch
 
                 // 5. Apply the scope
                 if ($employee) {
-                    $builder->where('branch_id', $employee->branch_id);
+                    // Dynamically prefix the table name to avoid ambiguous column errors in joins
+                    $tableName = $builder->getModel()->getTable();
+                    $builder->where($tableName.'.branch_id', $employee->branch_id);
                 }
             }
         });

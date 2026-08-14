@@ -13,21 +13,20 @@ class AreasSeeder extends Seeder
         $govs = DB::table('governorates')->pluck('id');
 
         $A = [];
-        
+
         foreach ($govs as $index => $gov) {
-            
-            // Use the null coalescing operator (??) as a fallback 
+
+            // Use the null coalescing operator (??) as a fallback
             // just in case there are more governorates than areas in your array
-            $areaName = $areas[$index] ?? 'Default Area ' . ($index + 1);
+            $areaName = $areas[$index] ?? 'Default Area '.($index + 1);
 
             $A[] = [
-                'name'           => $areaName,
+                'name' => $areaName,
                 'governorate_id' => $gov,
-                'created_at'     => now(),
-                'updated_at'     => now()
+                'created_at' => now(),
+                'updated_at' => now(),
             ];
         }
-
 
         DB::table('areas')->insert($A);
     }

@@ -4,20 +4,19 @@ namespace App\Models;
 
 use App\Traits\BelongsToBranch;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
-use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Pivot;
 
 class TeacherCourse extends Pivot
 {
-    use HasFactory,BelongsToBranch;
+    use BelongsToBranch,HasFactory;
 
-    // protected $fillable = [
-    //     'teacher_id',
-    //     'course_id',
-    //     'branch_id',
-    // ];
+    protected $fillable = [
+        'teacher_id',
+        'course_id',
+        'branch_id',
+    ];
 
-    // 1. Explicitly define the table name because 'teacher_courses' 
+    // 1. Explicitly define the table name because 'teacher_courses'
     // breaks Laravel's default alphabetical naming rule ('course_teacher')
     protected $table = 'teacher_courses';
 

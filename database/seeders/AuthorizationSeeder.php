@@ -7,10 +7,8 @@ use App\Models\Role;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 
-
 class AuthorizationSeeder extends Seeder
 {
-
     public function run(): void
     {
         $Perm1 = Permission::create(['name' => 'permission-1']);
@@ -23,8 +21,6 @@ class AuthorizationSeeder extends Seeder
         $Perm8 = Permission::create(['name' => 'permission-8']);
         $Perm9 = Permission::create(['name' => 'permission-9']);
         $Perm10 = Permission::create(['name' => 'permission-10']);
-
-
 
         // 2. Create the Roles
         $adminRole = Role::create(['name' => 'Admin']);

@@ -12,18 +12,18 @@ return new class extends Migration
         // FIX 1: Singular prefix, plural noun
         Schema::create('teacher_work_hour_schedules', function (Blueprint $table) {
             $table->id();
-            
+
             // FIX 3: Multi-tenancy denormalization for fast scheduling queries
             $table->foreignId('branch_id')->constrained('branches')->cascadeOnDelete();
-            
+
             $table->foreignId('teacher_id')->constrained('teachers')->cascadeOnDelete();
-            
+
             // FIX 2: Reusing our previously built Backed Enum!
             $table->enum('day', DayOfWeek::values());
-            
+
             $table->time('start_hour');
             $table->time('end_hour');
-            
+
             $table->timestamps();
         });
     }

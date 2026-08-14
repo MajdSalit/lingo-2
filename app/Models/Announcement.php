@@ -1,14 +1,19 @@
 <?php
+
 namespace App\Models;
 
+use App\Traits\BelongsToBranch;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Announcement extends Model
 {
-    use HasFactory, SoftDeletes;
+    use BelongsToBranch, HasFactory, SoftDeletes;
 
+    // branch_id is NULLABLE here: a null row is an institute-wide announcement, and the
+    // trait's `where branch_id = X` excludes NULL. Reads that need the global rows must
+    // call withoutGlobalScopes() and filter by hand.
     protected $fillable = [
         'branch_id',
         'admin_id',
@@ -38,10 +43,8 @@ class Announcement extends Model
         return $this->belongsTo(Employee::class, 'admin_id');
     }
 
-        public function multimedia()
+    public function multimedia()
     {
         return $this->hasMany(AnnouncmentsMultimedia::class, 'announcment_id');
-    }    
+    }
 }
-
-

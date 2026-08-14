@@ -2,7 +2,12 @@
 
 namespace App\Exceptions;
 
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Auth\AuthenticationException;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Exceptions\Handler as ExceptionHandler;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Throwable;
 
 class Handler extends ExceptionHandler
@@ -35,12 +40,24 @@ class Handler extends ExceptionHandler
     {
         // 1. Check if the request is for our API endpoints
         if ($request->is('api/*')) {
-            
+
+            // 1a. Exceptions that already carry the right HTTP status render themselves.
+            // Without this, EVERY api/* failure came back as 500: a FormRequest could not
+            // report 422, an unauthenticated call could not report 401, and a missing
+            // model could not report 404.
+            if ($e instanceof ValidationException
+                || $e instanceof AuthenticationException
+                || $e instanceof AuthorizationException
+                || $e instanceof ModelNotFoundException
+                || $e instanceof HttpExceptionInterface) {
+                return parent::render($request, $e);
+            }
+
             // 2. Base CDC response format
             $response = [
                 'status' => false,
-                'message' => config('app.debug') 
-                    ? $e->getMessage() 
+                'message' => config('app.debug')
+                    ? $e->getMessage()
                     : 'An unexpected server error occurred.',
             ];
 
@@ -48,7 +65,7 @@ class Handler extends ExceptionHandler
             if (config('app.debug')) {
                 $response['file'] = $e->getFile();
                 $response['line'] = $e->getLine();
-                // If you want the full stack trace, you could also add: 
+                // If you want the full stack trace, you could also add:
                 // $response['trace'] = $e->getTrace();
             }
 

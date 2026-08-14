@@ -16,7 +16,7 @@ return new class extends Migration
             $table->foreignId('user_id')->constrained('users')->cascadeOnDelete();
             $table->string('student_code')->unique();
             $table->foreignId('residence_area_id')->nullable()->constrained('areas')->restrictOnDelete();
-            
+
             $table->timestamps();
             $table->softDeletes();
         });

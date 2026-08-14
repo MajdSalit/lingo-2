@@ -12,14 +12,16 @@ class AdminStudentNote extends Model
     protected $fillable = [
         'admin_id',
         'student_id',
-        'description'
+        'description',
     ];
 
-    public function student(){
+    public function student()
+    {
         return $this->belongsTo(Student::class);
     }
 
-    public function employee(){
+    public function employee()
+    {
         return $this->belongsTo(Employee::class, 'admin_id');
     }
 }

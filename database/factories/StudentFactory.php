@@ -2,10 +2,9 @@
 
 namespace Database\Factories;
 
+use App\Models\Area;
 use App\Models\Student;
 use App\Models\User;
-use App\Models\Branch;
-use App\Models\Area;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
 class StudentFactory extends Factory
@@ -14,17 +13,11 @@ class StudentFactory extends Factory
 
     public function definition(): array
     {
+        // `students` has no governorate_id column — the previous definition set one.
         return [
-            // Create a new User
             'user_id' => User::factory(),
-            
-            // Grab a random branch
-            'governorate_id' => Branch::inRandomOrder()->first()->id ?? Branch::factory(),
-            
-            // Grab a random area for where they live
-            'residence_area_id' => Area::inRandomOrder()->first()->id ?? Area::factory(),
-            
-            //'enrollment_date' => fake()->dateTimeBetween('-2 years', 'now'),
+            'student_code' => 'ST-'.fake()->unique()->numerify('####-####'),
+            'residence_area_id' => Area::inRandomOrder()->first()?->id ?? Area::factory(),
         ];
     }
 }

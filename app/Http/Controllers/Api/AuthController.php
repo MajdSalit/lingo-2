@@ -9,19 +9,19 @@ use Illuminate\Http\JsonResponse;
 
 class AuthController extends Controller
 {
-    public function __construct(private readonly AuthServiceInterface $authService){}
+    public function __construct(private readonly AuthServiceInterface $authService) {}
 
     public function login(LoginRequest $request): JsonResponse
     {
-        //The form request already validated the email and password
-        $token =$this->authService->login($request->validated());
+        // The form request already validated the email and password
+        $token = $this->authService->login($request->validated());
 
-        //handle failure
-        if(!$token){
+        // handle failure
+        if (! $token) {
             return response()->json([
                 'status' => false,
                 'message' => 'Invalid email or password.',
-                'token' => null
+                'token' => null,
             ], 401); // 401 Unauthorized
         }
 
@@ -29,17 +29,18 @@ class AuthController extends Controller
         return response()->json([
             'status' => true,
             'message' => 'user logged in successfully!',
-            'token' => $token
+            'token' => $token,
         ], 200);
     }
 
-    public function logout(){
+    public function logout()
+    {
         $this->authService->logout();
 
         // Handle Success (Strictly adhering to your Frontend CDC)
         return response()->json([
             'status' => true,
-            'message' => 'token destroyed successfully!'
+            'message' => 'token destroyed successfully!',
         ], 200);
     }
 }
