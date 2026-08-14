@@ -46,6 +46,17 @@ class StudentCourse extends Pivot
         return $this->hasMany(ReservationFine::class, 'student_course_id');
     }
 
+    /**
+     * Accountant-levied fines held as their own receivables (Task 6b).
+     *
+     * Deliberately NOT named fines() — that name is already taken above by the
+     * session-specific reservation_fines relation, which is a different feature.
+     */
+    public function studentFines()
+    {
+        return $this->hasMany(StudentFine::class, 'student_course_id');
+    }
+
     public function reservations()
     {
         return $this->hasMany(StudentSessionReservation::class, 'student_course_id');

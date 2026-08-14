@@ -13,6 +13,10 @@ class CommissionSeeder extends Seeder
         ['Course Renewal', 'course.renewed', 'percentage', 3.00],
         ['Certificate Issued', 'certificate.issued', 'flat_rate', 5000.00],
         ['International Exam', 'exam.international', 'flat_rate', 10000.00],
+        // Task 6b: paid automatically by StudentFinanceService::recordPayment() whenever
+        // fine cash is collected. The lookup is by trigger_action, so this row's absence
+        // means "no commission" rather than an error.
+        ['Fine collection commission', 'fine.collected', 'percentage', 5.00],
     ];
 
     public function run(): void

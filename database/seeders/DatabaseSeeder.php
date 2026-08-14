@@ -55,6 +55,7 @@ class DatabaseSeeder extends Seeder
 
             // 7. Finance & operations
             CommissionSeeder::class,                 // commission_rules + employee_commission_rule
+            InstituteFinancialPolicySeeder::class,   // Depends on Branches
             TreasurySeeder::class,                   // main_treasuries + logs + employee_ledgers
             AdminTreasurySeeder::class,              // admin_treasuries + logs (Admin dashboard revenue)
 
