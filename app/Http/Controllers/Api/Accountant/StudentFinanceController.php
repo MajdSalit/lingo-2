@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\Accountant;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Accountant\StoreAccountantStudentRequest;
+use App\Http\Requests\Accountant\StoreStudentAdjustmentRequest;
 use App\Http\Requests\Accountant\StoreStudentPaymentRequest;
 use App\Http\Resources\Accountant\StudentDuesResource;
 use App\Http\Resources\Accountant\StudentPaymentResource;
@@ -94,5 +95,56 @@ class StudentFinanceController extends Controller
                 )
             ),
         ], 201);
+    }
+
+    public function adjustment(StoreStudentAdjustmentRequest $request, int $id): JsonResponse
+    {
+        if (! $branchId = $this->branchId($request)) {
+            return $this->noBranchResponse();
+        }
+
+        $log = $this->studentFinanceService->adjust(
+            $id, $branchId, $request->user()->employee->id, $request->validated()
+        );
+
+        return response()->json([
+            'status' => true,
+            'message' => 'Adjustment applied successfully.',
+            'data' => [
+                'id' => $log->id,
+                'student_id' => $id,
+                'type' => $request->validated('type'),
+                'amount_syp_new' => (float) $request->validated('amount_syp_new'),
+                'reason' => $log->description,
+            ],
+        ], 201);
+    }
+
+    public function statement(Request $request, int $id): JsonResponse
+    {
+        if (! $this->branchId($request)) {
+            return $this->noBranchResponse();
+        }
+
+        // statement() returns a plain array already shaped to the contract, so it goes
+        // straight into `data` with no Resource.
+        return response()->json([
+            'status' => true,
+            'message' => 'Student statement retrieved successfully.',
+            'data' => $this->studentFinanceService->statement($id),
+        ], 200);
+    }
+
+    public function receipt(Request $request, int $id): JsonResponse
+    {
+        if (! $this->branchId($request)) {
+            return $this->noBranchResponse();
+        }
+
+        return response()->json([
+            'status' => true,
+            'message' => 'Receipt retrieved successfully.',
+            'data' => $this->studentFinanceService->receipt($id),
+        ], 200);
     }
 }

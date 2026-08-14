@@ -218,4 +218,83 @@ class StudentFinanceEndpointsTest extends TestCase
             ->assertOk()
             ->assertJsonPath('pagination.total_items', 1);
     }
+
+    public function test_a_fine_raises_the_outstanding_total_on_the_dues_list(): void
+    {
+        // Read first, so the re-read below proves the fine invalidated the cached page
+        // rather than merely populating an empty cache.
+        $this->getJson('/api/accountant/financials/students')
+            ->assertJsonPath('data.0.total_fee_syp_new', 6750000);
+
+        $this->postJson("/api/accountant/financials/students/{$this->student->id}/adjustments", [
+            'type' => 'fine', 'amount_syp_new' => 375000, 'reason' => 'Late book return',
+        ])
+            ->assertStatus(201)
+            ->assertJsonPath('status', true)
+            ->assertJsonPath('data.amount_syp_new', 375000);
+
+        $this->getJson('/api/accountant/financials/students')
+            ->assertOk()
+            ->assertJsonPath('data.0.total_fee_syp_new', 7125000)
+            ->assertJsonPath('data.0.remaining_amount_syp_new', 7125000);
+
+        $this->assertDatabaseHas('main_treasury_logs', [
+            'category' => 'fines', 'source_type' => 'student_course', 'amount' => 0,
+        ]);
+    }
+
+    /**
+     * The request shape keeps a `discount` type for contract compatibility, but the
+     * business rule is fine-only. The FormRequest refuses it before the service is
+     * reached; the service repeats the check for callers that bypass the request.
+     */
+    public function test_a_discount_adjustment_is_refused(): void
+    {
+        $this->postJson("/api/accountant/financials/students/{$this->student->id}/adjustments", [
+            'type' => 'discount', 'amount_syp_new' => 375000, 'reason' => 'Goodwill',
+        ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('type');
+
+        $this->assertDatabaseCount('main_treasury_logs', 0);
+        $this->assertDatabaseHas('student_course', [
+            'student_id' => $this->student->id, 'total_price' => 6750000,
+        ]);
+    }
+
+    public function test_the_statement_opens_with_the_course_fee(): void
+    {
+        $this->postJson("/api/accountant/financials/students/{$this->student->id}/payments", [
+            'paid_syp_new' => 4500000,
+        ])->assertStatus(201);
+
+        $this->getJson("/api/accountant/reports/students/{$this->student->id}/statement")
+            ->assertOk()
+            ->assertJsonPath('status', true)
+            ->assertJsonPath('data.transactions.0.type', 'initial_fee')
+            ->assertJsonPath('data.transactions.0.amount_syp_new', -6750000)
+            ->assertJsonPath('data.transactions.1.type', 'payment')
+            ->assertJsonPath('data.total_paid_syp_new', 4500000)
+            ->assertJsonPath('data.remaining_balance_syp_new', 2250000);
+    }
+
+    public function test_a_receipt_prints_the_rate_that_was_applied(): void
+    {
+        $paymentId = $this->postJson("/api/accountant/financials/students/{$this->student->id}/payments", [
+            'paid_syp_new' => 4500000,
+        ])->assertStatus(201)->json('data.id');
+
+        $this->getJson("/api/accountant/financials/receipts/{$paymentId}/print")
+            ->assertOk()
+            ->assertJsonPath('status', true)
+            ->assertJsonPath('data.receipt_number', $paymentId)
+            ->assertJsonPath('data.payment_breakdown_syp.exchange_rate_used', 15000)
+            ->assertJsonPath('data.payment_breakdown_syp.syp_new_amount', 4500000)
+            ->assertJsonPath('data.remaining_balance_syp_new', 2250000)
+            ->assertJsonPath('data.receipt_url', "/receipts/{$paymentId}.pdf")
+            ->assertJsonStructure(['data' => [
+                'student_name', 'student_code', 'course_title', 'branch_name',
+                'cashier_name', 'qr_code_data', 'receipt_url',
+            ]]);
+    }
 }

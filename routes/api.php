@@ -165,6 +165,9 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/financials/students', [StudentFinanceController::class, 'index']);
         Route::post('/students', [StudentFinanceController::class, 'store']);
         Route::post('/financials/students/{id}/payments', [StudentFinanceController::class, 'payment']);
+        Route::post('/financials/students/{id}/adjustments', [StudentFinanceController::class, 'adjustment']);
+        Route::get('/reports/students/{id}/statement', [StudentFinanceController::class, 'statement']);
+        Route::get('/financials/receipts/{id}/print', [StudentFinanceController::class, 'receipt']);
     });
 
 });

@@ -14,6 +14,7 @@ use App\Models\StudentCertificateRequest;
 use App\Models\StudentCourse;
 use App\Models\User;
 use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
@@ -229,19 +230,133 @@ class StudentFinanceService implements StudentFinanceServiceInterface
     #[Override]
     public function adjust(int $studentId, int $branchId, int $employeeId, array $data): MainTreasuryLog
     {
-        throw new \RuntimeException('Not implemented until Task 6.');
+        $enrolment = $this->activeEnrolment($studentId);
+        $amount = (float) $data['amount_syp_new'];
+
+        if ($data['type'] !== 'fine') {
+            // The contract keeps a `discount` type in the request shape but the business
+            // rule is fine-only, so anything else is refused rather than silently applied.
+            throw ValidationException::withMessages([
+                'type' => 'Only fines may be applied. Discounts are not permitted.',
+            ]);
+        }
+
+        return DB::transaction(function () use ($enrolment, $branchId, $employeeId, $data, $amount, $studentId) {
+            // A fine raises what the student owes; it is not cash in the drawer, so it is
+            // recorded as a receivable against the enrolment, not as treasury income.
+            $enrolment->total_price = (float) $enrolment->total_price + $amount;
+            $enrolment->save();
+
+            return $this->treasuryService->record($branchId, $employeeId, [
+                'transaction_type' => TreasuryLogType::INCOME->value,
+                'category' => TreasuryCategory::FINES->value,
+                'title' => 'Fine applied',
+                'description' => $data['reason'],
+                'paid_usd' => 0,
+                'paid_syp_new' => 0,          // nothing crossed the counter yet
+                'source_type' => 'student_course',
+                'source_id' => $enrolment->id,
+                'student_id' => $studentId,
+            ]);
+        });
     }
 
     #[Override]
     public function statement(int $studentId): array
     {
-        throw new \RuntimeException('Not implemented until Task 6.');
+        $enrolment = $this->activeEnrolment($studentId);
+        $enrolment->load(['student.user', 'course']);
+        $user = $enrolment->student->user;
+
+        $balance = -(float) $enrolment->total_price;
+
+        $rows = [[
+            'id' => null,
+            // student_course.start_date is a date COLUMN but is not in StudentCourse::$casts,
+            // so Eloquent hands back a plain string and the brief's `?->toDateString()`
+            // fatals on it. Parsing here keeps the fix local: adding the cast to the model
+            // would change the type of start_date for every other role reading it.
+            'date' => $enrolment->start_date
+                ? Carbon::parse($enrolment->start_date)->toDateString()
+                : $enrolment->created_at?->toDateString(),
+            'type' => 'initial_fee',
+            'description' => 'Course fee — '.$enrolment->course?->course_name,
+            'amount_syp_new' => -(float) $enrolment->total_price,
+            'balance_syp_new' => $balance,
+        ]];
+
+        $logs = MainTreasuryLog::where('source_type', 'student_course')
+            ->where('source_id', $enrolment->id)
+            ->orderBy('id')
+            ->get();
+
+        foreach ($logs as $log) {
+            $paid = (float) $log->amount;
+
+            if ($paid <= 0) {
+                continue;   // a fine row: the charge is already in total_price above
+            }
+
+            $balance += $paid;
+
+            $rows[] = [
+                'id' => $log->id,
+                'date' => $log->created_at?->toDateString(),
+                'type' => $log->reversal_of_id ? 'reversal' : 'payment',
+                'description' => $log->description,
+                'amount_syp_new' => $paid,
+                'balance_syp_new' => $balance,
+                'receipt_number' => $log->id,
+            ];
+        }
+
+        return [
+            'student_id' => $enrolment->student_id,
+            'student_code' => $enrolment->student->student_code,
+            'student_name' => trim("{$user->first_name} {$user->last_name}"),
+            'total_fee_syp_new' => (float) $enrolment->total_price,
+            'total_paid_syp_new' => (float) $enrolment->paid,
+            'remaining_balance_syp_new' => (float) $enrolment->total_price - (float) $enrolment->paid,
+            'transactions' => $rows,
+        ];
     }
 
     #[Override]
     public function receipt(int $treasuryLogId): array
     {
-        throw new \RuntimeException('Not implemented until Task 6.');
+        $log = MainTreasuryLog::with(['executedBy.user', 'branch'])->findOrFail($treasuryLogId);
+
+        $enrolment = StudentCourse::with(['student.user', 'course'])->findOrFail($log->source_id);
+        $student = $enrolment->student->user;
+        $cashier = $log->executedBy?->user;
+
+        return [
+            'receipt_number' => $log->id,
+            'date' => $log->created_at?->toIso8601String(),
+            'student_name' => trim("{$student->first_name} {$student->last_name}"),
+            'student_code' => $enrolment->student->student_code,
+            'course_title' => $enrolment->course?->course_name,
+            'branch_name' => $log->branch?->name,
+            'cashier_name' => $cashier ? trim("{$cashier->first_name} {$cashier->last_name}") : null,
+            'payment_breakdown_syp' => [
+                'syp_new_amount' => (float) $log->paid_syp_new,
+                // The rate stored on the row, never today's: a reprint must reproduce
+                // the original receipt exactly.
+                'exchange_rate_used' => (float) $log->rate_used,
+            ],
+            'paid_amount_usd' => (float) $log->paid_usd,
+            'total_amount_syp_new' => (float) $log->amount,
+            'remaining_balance_syp_new' => (float) $enrolment->total_price - (float) $enrolment->paid,
+            'qr_code_data' => implode('|', [
+                $log->id, $enrolment->student->student_code, (float) $log->amount,
+            ]),
+            // ===================================================================
+            // STUBBED: no table backs this yet.
+            // TO-DO: rewire once barryvdh/laravel-dompdf is installed and the receipt
+            // PDF is actually rendered to storage.
+            // ===================================================================
+            'receipt_url' => "/receipts/{$log->id}.pdf",
+        ];
     }
 
     #[Override]

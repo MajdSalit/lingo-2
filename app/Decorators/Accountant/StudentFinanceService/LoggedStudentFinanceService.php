@@ -67,17 +67,31 @@ class LoggedStudentFinanceService implements StudentFinanceServiceInterface
 
     public function adjust(int $studentId, int $branchId, int $employeeId, array $data): MainTreasuryLog
     {
-        throw new \RuntimeException('Not implemented until Task 6.');
+        $start = microtime(true);
+        $type = $this->scalar($data['type'] ?? '', 'unknown');
+        $amount = $this->scalar($data['amount_syp_new'] ?? 0);
+        Log::info("[StudentFinanceService] Employee {$employeeId} applying a {$type} of {$amount} SYP-new to student {$studentId} on Branch ID: {$branchId}");
+
+        try {
+            $result = $this->innerService->adjust($studentId, $branchId, $employeeId, $data);
+            $ms = round((microtime(true) - $start) * 1000, 2);
+            Log::info("[StudentFinanceService] Adjustment booked as voucher #{$result->id} in {$ms}ms");
+
+            return $result;
+        } catch (\Exception $e) {
+            Log::error("[StudentFinanceService] FAILED to adjust student {$studentId}. Error: ".$e->getMessage());
+            throw $e;
+        }
     }
 
     public function statement(int $studentId): array
     {
-        throw new \RuntimeException('Not implemented until Task 6.');
+        return $this->innerService->statement($studentId);
     }
 
     public function receipt(int $treasuryLogId): array
     {
-        throw new \RuntimeException('Not implemented until Task 6.');
+        return $this->innerService->receipt($treasuryLogId);
     }
 
     public function recordAttendance(int $reservationId, int $branchId): array

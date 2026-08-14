@@ -81,17 +81,36 @@ class CachedStudentFinanceService implements StudentFinanceServiceInterface
 
     public function adjust(int $studentId, int $branchId, int $employeeId, array $data): MainTreasuryLog
     {
-        throw new \RuntimeException('Not implemented until Task 6.');
+        // A fine moves student_course.total_price, so every cached dues page and every
+        // cached statement is now wrong. The bump stays immediate for the same reason it
+        // does on recordPayment(): the base service opens and closes its own transaction,
+        // so by the time this line runs the write has committed.
+        $result = $this->innerService->adjust($studentId, $branchId, $employeeId, $data);
+        $this->bump();
+
+        return $result;
     }
 
     public function statement(int $studentId): array
     {
-        throw new \RuntimeException('Not implemented until Task 6.');
+        $version = Cache::get('student_finance_version', 1);
+
+        // Branch in the key: statement() reads branch-scoped tables, and student ids are
+        // institute-wide, so without it one branch's accountant can be served a statement
+        // assembled under another branch's scope.
+        return Cache::remember("student_statement_v{$version}_{$this->branchKey()}_{$studentId}", 3600,
+            fn () => $this->innerService->statement($studentId));
     }
 
     public function receipt(int $treasuryLogId): array
     {
-        throw new \RuntimeException('Not implemented until Task 6.');
+        $version = Cache::get('student_finance_version', 1);
+
+        // Versioned rather than permanent even though the voucher itself is immutable:
+        // the receipt carries remaining_balance_syp_new, which moves with every later
+        // payment or fine on the same enrolment.
+        return Cache::remember("student_receipt_v{$version}_{$this->branchKey()}_{$treasuryLogId}", 3600,
+            fn () => $this->innerService->receipt($treasuryLogId));
     }
 
     public function recordAttendance(int $reservationId, int $branchId): array
