@@ -1,6 +1,6 @@
 <?php
 
-use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\Accountant\ExchangeRateController;
 use App\Http\Controllers\Api\Admin\CourseController;
 use App\Http\Controllers\Api\Admin\EmployeeController;
 use App\Http\Controllers\Api\Admin\FinanceController;
@@ -12,6 +12,8 @@ use App\Http\Controllers\Api\Admin\PayrollApprovalController;
 use App\Http\Controllers\Api\Admin\PayrollController;
 use App\Http\Controllers\Api\Admin\ProfileController;
 use App\Http\Controllers\Api\Admin\RemovedUserController;
+use App\Http\Controllers\Api\Admin\StudentController;
+use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\SecretaryController;
 use App\Http\Controllers\Api\Student\CatalogController;
 use App\Http\Controllers\Api\Student\CourseController as StudentCourseController;
@@ -20,7 +22,6 @@ use App\Http\Controllers\Api\Student\NotificationController;
 use App\Http\Controllers\Api\Student\ProfileController as StudentProfileController;
 use App\Http\Controllers\Api\Student\SessionController;
 use App\Http\Controllers\Api\Student\ToolsController;
-use App\Http\Controllers\Api\Admin\StudentController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
@@ -29,12 +30,12 @@ use Illuminate\Support\Facades\Route;
 Route::post('/login', [AuthController::class, 'login']);
 
 Route::middleware('auth:sanctum')->group(function () {
-    
-    Route::post('logout' , [AuthController::class ,'logout']);
+
+    Route::post('logout', [AuthController::class, 'logout']);
     Route::post('/createEmployee', [EmployeeController::class, 'createEmployee']);
     Route::get('/dashboard/admin', [HomePageController::class, 'adminDashboard']);
     Route::get('/getAllLanguages', [LanguageController::class, 'getAllLanguages']);
-    
+
     // 1. Add Language
     Route::post('/addLanguage', [LanguageController::class, 'store']);
 
@@ -45,7 +46,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/languages/{id}/courses', [LanguageController::class, 'courses']);
 
     Route::get('/courses/{id}/details', [CourseController::class, 'getCourseDetails']);
-    //getting all the students
+    // getting all the students
     Route::get('/getAllStudent', [StudentController::class, 'getAllStudent']);
 
     Route::get('/getStudentDetails/{id}', [StudentController::class, 'getStudentDetails']);
@@ -85,7 +86,6 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::get('/getAllRemovedUsers', [RemovedUserController::class, 'getAllRemovedUsers']);
     Route::post('/activateRemovedUser/{id}', [RemovedUserController::class, 'activateRemovedUser']);
-
 
     Route::get('/getAllInvoices', [FinanceController::class, 'getAllInvoices']);
     Route::get('/getSalaries', [FinanceController::class, 'getSalaries']);
@@ -139,6 +139,18 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/fcm-token', [NotificationController::class, 'storeFcmToken']);
     });
 
+    /*
+    |--------------------------------------------------------------------------
+    | Accountant role
+    |--------------------------------------------------------------------------
+    */
+    Route::prefix('accountant')->group(function () {
+
+        Route::get('/settings/exchange-rates', [ExchangeRateController::class, 'show']);
+        Route::put('/settings/exchange-rates', [ExchangeRateController::class, 'update']);
+        Route::get('/settings/exchange-rates/history', [ExchangeRateController::class, 'history']);
+    });
+
 });
 
 /**
@@ -162,7 +174,7 @@ Route::middleware('auth:sanctum')->group(function () {
 // Route::get('/finance/payrolls/archive/{year}/{month}', [PayrollController::class, 'downloadArchive']);
 /*used for testing the data laravel recieves from jmeter requests
 //guide on using this API:
-1-first of all you point the jmeter request on this API 
+1-first of all you point the jmeter request on this API
 2-launch the request
 3-open the following path Lingo/storage/logs/laravel.log
 4-check the values that appear at the end of the log*/
@@ -171,7 +183,7 @@ Route::post('/test-jmeter', function (Request $request) {
     Log::info('Headers:', $request->headers->all());
     Log::info('Raw Body:', [$request->getContent()]);
     Log::info('Parsed Data:', $request->all());
-    
+
     return response()->json(['status' => 'received']);
 });
 
