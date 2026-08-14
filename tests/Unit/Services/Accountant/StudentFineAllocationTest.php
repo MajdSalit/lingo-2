@@ -290,11 +290,14 @@ class StudentFineAllocationTest extends TestCase
      */
     public function test_a_fully_paid_course_with_an_open_fine_is_not_listed_as_paid(): void
     {
-        $this->levy();
-
-        // The whole course fee, and not a piastre of the fine.
+        // Order matters: cash is allocated to fines FIRST, so a fee paid before the fine
+        // is levied is the only way to reach "course settled, fine outstanding". Levying
+        // first and then paying the fee amount would silently settle the fine instead,
+        // and this test would pass while proving nothing.
         $this->service()->recordPayment($this->student->id, $this->branch->id, $this->employee->id,
             ['paid_syp_new' => 6750000, 'paid_usd' => 0]);
+
+        $this->levy();
 
         $row = $this->service()->dues([], 15)->items()[0];
         $this->assertSame(375000.0, (float) $row->remaining_amount);
