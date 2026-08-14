@@ -39,19 +39,29 @@ return new class extends Migration
             $table->timestamps();
         });
 
-        // 🛡️ The Database-Level Lock
-        DB::unprepared("
-            CREATE TRIGGER prevent_treasury_logs_deletion
-            BEFORE DELETE ON main_treasury_logs
-            FOR EACH ROW
-            SIGNAL SQLSTATE '45000'
-            SET MESSAGE_TEXT = 'SECURITY ALERT: Deletion of treasury logs is strictly prohibited. Use reversing entries to correct mistakes.';
-        ");
+        // 🛡️ The Database-Level Lock — the ledger is append-only, so mistakes are
+        // corrected with a reversing entry rather than a delete.
+        //
+        // MySQL only. CREATE TRIGGER ... SIGNAL SQLSTATE is not SQLite syntax, and CI runs
+        // SQLite: without this guard the migration chain dies here with
+        // `near "SIGNAL": syntax error`, taking every RefreshDatabase test in the repo with it.
+        // Production runs MySQL, so the guarantee is intact where it matters.
+        if (DB::getDriverName() === 'mysql') {
+            DB::unprepared("
+                CREATE TRIGGER prevent_treasury_logs_deletion
+                BEFORE DELETE ON main_treasury_logs
+                FOR EACH ROW
+                SIGNAL SQLSTATE '45000'
+                SET MESSAGE_TEXT = 'SECURITY ALERT: Deletion of treasury logs is strictly prohibited. Use reversing entries to correct mistakes.';
+            ");
+        }
     }
 
     public function down(): void
     {
-        DB::unprepared('DROP TRIGGER IF EXISTS prevent_treasury_logs_deletion');
+        if (DB::getDriverName() === 'mysql') {
+            DB::unprepared('DROP TRIGGER IF EXISTS prevent_treasury_logs_deletion');
+        }
         Schema::dropIfExists('main_treasury_logs');
     }
 };
