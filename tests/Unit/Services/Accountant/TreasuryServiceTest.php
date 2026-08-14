@@ -151,6 +151,62 @@ class TreasuryServiceTest extends TestCase
         $this->assertSame(750000.0, (float) $this->treasury->fresh()->balance);
     }
 
+    /**
+     * currentRate() falls back to 1.0 so read paths never divide by zero. As a
+     * multiplier that fallback books $100 as 100 SYP-new instead of 1,500,000 and
+     * stamps rate_used = 1.00, so the receipt looks self-consistent and nothing
+     * downstream can detect the error. The write must refuse instead.
+     */
+    public function test_a_usd_voucher_is_refused_when_no_exchange_rate_exists(): void
+    {
+        ExchangeRate::query()->delete();
+
+        $this->expectException(ValidationException::class);
+
+        $this->service()->record($this->branch->id, $this->employee->id, [
+            'transaction_type' => TreasuryLogType::INCOME->value,
+            'category' => 'Fees', 'title' => 'In', 'description' => 'in',
+            'paid_usd' => 100, 'paid_syp_new' => 0,
+        ]);
+    }
+
+    public function test_a_pure_syp_voucher_still_works_with_no_exchange_rate(): void
+    {
+        ExchangeRate::query()->delete();
+
+        $log = $this->service()->record($this->branch->id, $this->employee->id, [
+            'transaction_type' => TreasuryLogType::INCOME->value,
+            'category' => 'Fees', 'title' => 'In', 'description' => 'in',
+            'paid_usd' => 0, 'paid_syp_new' => 300000,
+        ]);
+
+        $this->assertSame(300000.0, (float) $log->amount);
+        $this->assertSame(300000.0, (float) $this->treasury->fresh()->balance);
+    }
+
+    /** The FormRequest enforces min:0, but Tasks 5-9 call record() directly. */
+    public function test_a_negative_leg_is_refused(): void
+    {
+        $this->expectException(ValidationException::class);
+
+        $this->service()->record($this->branch->id, $this->employee->id, [
+            'transaction_type' => TreasuryLogType::INCOME->value,
+            'category' => 'Fees', 'title' => 'In', 'description' => 'in',
+            'paid_usd' => 0, 'paid_syp_new' => -500000,
+        ]);
+    }
+
+    public function test_a_negative_usd_leg_is_refused(): void
+    {
+        $this->expectException(ValidationException::class);
+
+        $this->service()->record($this->branch->id, $this->employee->id, [
+            'transaction_type' => TreasuryLogType::EXPENSE->value,
+            'category' => 'Fees', 'title' => 'Out', 'description' => 'out',
+            'paid_usd' => -10, 'paid_syp_new' => 0,
+        ]);
+    }
+
     public function test_transactions_can_be_filtered_by_date_and_type(): void
     {
         $this->service()->record($this->branch->id, $this->employee->id, [

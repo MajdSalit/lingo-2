@@ -107,6 +107,31 @@ class TreasuryEndpointsTest extends TestCase
             ->assertJsonPath('data.is_locked', true);
     }
 
+    /**
+     * The exists: rule on treasury_id was unscoped, so an accountant could name another
+     * branch's drawer and permanently burn its UNIQUE(treasury_id, closure_date) slot
+     * for the day — after which the branch that owns the drawer could never close it.
+     */
+    public function test_closing_another_branchs_drawer_is_refused(): void
+    {
+        $otherBranch = Branch::factory()->create();
+        $otherEmployee = Employee::factory()->create(['branch_id' => $otherBranch->id]);
+        $foreignDrawer = MainTreasury::withoutGlobalScopes()->create([
+            'branch_id' => $otherBranch->id, 'employee_id' => $otherEmployee->id,
+            'name' => 'Other branch drawer', 'balance' => 0,
+        ]);
+
+        $this->postJson('/api/accountant/treasury/closures', [
+            'treasury_id' => $foreignDrawer->id,
+            'closure_date' => now()->toDateString(),
+            'actual_syp_new' => 1000,
+        ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('treasury_id');
+
+        $this->assertDatabaseMissing('treasury_closures', ['treasury_id' => $foreignDrawer->id]);
+    }
+
     public function test_banknote_serials_are_searchable(): void
     {
         $this->postVoucher([

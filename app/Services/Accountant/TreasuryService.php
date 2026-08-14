@@ -68,9 +68,30 @@ class TreasuryService implements TreasuryServiceInterface
     #[Override]
     public function record(int $branchId, int $employeeId, array $data): MainTreasuryLog
     {
-        $rate = $this->exchangeRateService->currentRate();
         $usd = (float) ($data['paid_usd'] ?? 0);
         $sypNew = (float) ($data['paid_syp_new'] ?? 0);
+
+        // The FormRequest enforces min:0, but other Accountant features call record()
+        // directly and bypass it. A negative leg would drive the drawer the wrong way
+        // and forge a debit out of a credit.
+        if ($usd < 0 || $sypNew < 0) {
+            throw ValidationException::withMessages([
+                'amount' => 'A treasury voucher cannot carry a negative amount. Use a reversing entry instead.',
+            ]);
+        }
+
+        // currentRate() falls back to 1.0 so read paths never divide by zero, but as a
+        // MULTIPLIER in a write that fallback is silently catastrophic: $100 would book
+        // as 100 SYP-new instead of 1,500,000, and rate_used would record 1.00, so the
+        // receipt reads as self-consistent and the error is undetectable afterwards.
+        // Guard the write, not the fallback — a pure-SYP voucher still needs no rate.
+        if ($usd > 0 && $this->exchangeRateService->current() === null) {
+            throw ValidationException::withMessages([
+                'paid_usd' => 'No exchange rate has been set. A USD payment cannot be recorded until an administrator sets the rate.',
+            ]);
+        }
+
+        $rate = $this->exchangeRateService->currentRate();
 
         // Callers reach record() two ways: through the FormRequest, which hands over a
         // string, and directly from other Accountant features, which may hand over the

@@ -7,6 +7,7 @@ use App\Models\MainTreasuryLog;
 use App\Models\TreasuryClosure;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 
 class CachedTreasuryService implements TreasuryServiceInterface
 {
@@ -14,11 +15,20 @@ class CachedTreasuryService implements TreasuryServiceInterface
 
     private function bump(): void
     {
-        // increment() on a missing key lands on 1, which equals the read default
-        // below — so the first write would silently fail to invalidate. add() first,
-        // with the TTL, guarantees the counter actually moves off the default.
-        Cache::add('treasury_version', 1, 3600);
-        Cache::increment('treasury_version');
+        // Deferred to the OUTERMOST commit. Callers such as recordPayment() wrap
+        // record() in their own DB::transaction, and bumping inside it would publish a
+        // new version key while the write is still uncommitted — a concurrent reader
+        // would then repopulate the cache from pre-commit state under that new key and
+        // serve it for the full hour. afterCommit() also drops the bump on rollback,
+        // and runs the callback immediately when no transaction is open, so the simple
+        // case is unchanged.
+        DB::afterCommit(function () {
+            // increment() on a missing key lands on 1, which equals the read default
+            // below — so the first write would silently fail to invalidate. add()
+            // first, with the TTL, guarantees the counter moves off the default.
+            Cache::add('treasury_version', 1, 3600);
+            Cache::increment('treasury_version');
+        });
     }
 
     public function transactions(int $branchId, array $filters, int $perPage = 15): LengthAwarePaginator

@@ -7,6 +7,7 @@ use App\Interfaces\Accountant\TreasuryServiceInterface;
 use App\Models\MainTreasuryLog;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Mockery;
 use Tests\TestCase;
 
@@ -82,6 +83,28 @@ class CachedTreasuryServiceTest extends TestCase
     private function emptyPage(): LengthAwarePaginator
     {
         return new LengthAwarePaginator([], 0, 15, 1);
+    }
+
+    /**
+     * Task 5's recordPayment() wraps record() in its own DB::transaction. Bumping the
+     * version inside it publishes a new key while the write is still uncommitted, so a
+     * concurrent reader repopulates the cache from pre-commit state and serves it for
+     * the full hour. The bump must wait for the outermost commit.
+     */
+    public function test_the_cache_bump_waits_for_the_outer_transaction_to_commit(): void
+    {
+        $inner = Mockery::mock(TreasuryServiceInterface::class);
+        $inner->shouldReceive('record')->once()->andReturn(new MainTreasuryLog);
+        $decorator = new CachedTreasuryService($inner);
+
+        $seenInsideTransaction = 'not-run';
+        DB::transaction(function () use ($decorator, &$seenInsideTransaction) {
+            $decorator->record(1, 1, []);
+            $seenInsideTransaction = Cache::get('treasury_version');
+        });
+
+        $this->assertNull($seenInsideTransaction, 'the bump must not fire while the outer transaction is still open');
+        $this->assertGreaterThan(1, (int) Cache::get('treasury_version'), 'the bump must fire once the outer transaction commits');
     }
 
     public function test_different_filters_do_not_share_a_cache_entry(): void
