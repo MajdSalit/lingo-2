@@ -1350,12 +1350,12 @@ The money core. Every other task writes through this service.
 **Interfaces:**
 - Consumes: `ExchangeRateServiceInterface::currentRate()` (Task 2); models `MainTreasury`, `MainTreasuryLog`, `TreasuryClosure`, `UsdBanknoteSerial` (Task 1).
 - Produces: `App\Interfaces\Accountant\TreasuryServiceInterface`:
-  - `transactions(array $filters, int $perPage = 15): LengthAwarePaginator`
+  - `transactions(int $branchId, array $filters, int $perPage = 15): LengthAwarePaginator`
   - `dailyStats(int $branchId, string $date): array`
   - `record(int $branchId, int $employeeId, array $data): MainTreasuryLog` — **the single write path every other task calls**
   - `reverse(int $logId, int $employeeId, string $reason): MainTreasuryLog`
   - `close(int $branchId, int $employeeId, array $data): TreasuryClosure`
-  - `serials(array $filters, int $perPage = 15): LengthAwarePaginator`
+  - `serials(int $branchId, array $filters, int $perPage = 15): LengthAwarePaginator`
 
   `record()` accepts `['transaction_type', 'category', 'title', 'description', 'paid_usd', 'paid_syp_new', 'source_type'?, 'source_id'?, 'banknotes'?]` and returns the persisted log with `amount` set to the SYP-new-equivalent total.
 
@@ -1544,7 +1544,7 @@ use Illuminate\Pagination\LengthAwarePaginator;
 
 interface TreasuryServiceInterface
 {
-    public function transactions(array $filters, int $perPage = 15): LengthAwarePaginator;
+    public function transactions(int $branchId, array $filters, int $perPage = 15): LengthAwarePaginator;
 
     public function dailyStats(int $branchId, string $date): array;
 
@@ -1558,7 +1558,7 @@ interface TreasuryServiceInterface
 
     public function close(int $branchId, int $employeeId, array $data): TreasuryClosure;
 
-    public function serials(array $filters, int $perPage = 15): LengthAwarePaginator;
+    public function serials(int $branchId, array $filters, int $perPage = 15): LengthAwarePaginator;
 }
 ```
 
@@ -1590,7 +1590,7 @@ class TreasuryService implements TreasuryServiceInterface
     ) {}
 
     #[Override]
-    public function transactions(array $filters, int $perPage = 15): LengthAwarePaginator
+    public function transactions(int $branchId, array $filters, int $perPage = 15): LengthAwarePaginator
     {
         // MainTreasuryLog uses BelongsToBranch, so the branch filter is already applied.
         $query = MainTreasuryLog::with('executedBy.user')->latest('id');
@@ -1626,7 +1626,7 @@ class TreasuryService implements TreasuryServiceInterface
             'today_income_syp_new' => (float) (clone $today)->where('transaction_type', $income)->sum('amount'),
             'today_expenses_syp_new' => (float) (clone $today)->where('transaction_type', $expense)->sum('amount'),
             'fine_income_syp_new' => (float) (clone $today)->where('transaction_type', $income)
-                ->where('category', 'fines')->sum('amount'),
+                ->where('category', TreasuryCategory::FINES->value)->sum('amount'),
         ];
     }
 
@@ -1757,7 +1757,7 @@ class TreasuryService implements TreasuryServiceInterface
     }
 
     #[Override]
-    public function serials(array $filters, int $perPage = 15): LengthAwarePaginator
+    public function serials(int $branchId, array $filters, int $perPage = 15): LengthAwarePaginator
     {
         // usd_banknote_serials has no branch_id; it reaches its branch through the log,
         // which is scoped, so the join applies the accountant's branch for us.
@@ -1809,7 +1809,7 @@ class CachedTreasuryService implements TreasuryServiceInterface
         Cache::increment('treasury_version');    // which equals the read default below
     }
 
-    public function transactions(array $filters, int $perPage = 15): LengthAwarePaginator
+    public function transactions(int $branchId, array $filters, int $perPage = 15): LengthAwarePaginator
     {
         $version = Cache::get('treasury_version', 1);
         $page = request()->integer('page', 1);
@@ -1852,7 +1852,7 @@ class CachedTreasuryService implements TreasuryServiceInterface
         return $result;
     }
 
-    public function serials(array $filters, int $perPage = 15): LengthAwarePaginator
+    public function serials(int $branchId, array $filters, int $perPage = 15): LengthAwarePaginator
     {
         $version = Cache::get('treasury_version', 1);
         $page = request()->integer('page', 1);
@@ -2449,6 +2449,49 @@ git add app/ routes/api.php tests/
 
 ---
 
+## Interlude: `TreasuryCategory` (added after Task 4 review)
+
+`main_treasury_logs.category` carries two different kinds of value, and conflating them
+caused `dailyStats()` to filter on a bare `'fines'` literal that nothing guaranteed anyone
+would write:
+
+- **System-generated categories** — written by code, read by code. `dailyStats()` and the
+  Task 10 reports depend on these matching exactly, so they are a closed set.
+- **Manual voucher categories** — typed by the accountant on `POST /treasury/transactions`
+  ("Maintenance", "Rent"). Free text by design; no code branches on them.
+
+Create `app/Enums/TreasuryCategory.php` (root `app/Enums/`, not role-foldered, matching the
+other 15 enums):
+
+```php
+<?php
+
+namespace App\Enums;
+
+/**
+ * The system-generated values of main_treasury_logs.category — the ones code writes and
+ * later reads back. Manual vouchers carry free text the accountant types and are
+ * deliberately not represented here.
+ */
+enum TreasuryCategory: string
+{
+    case COURSE_FEES = 'course_fees';
+    case FINES = 'fines';
+    case INSTRUCTOR_PAYOUT = 'instructor_payout';
+    case PAYROLL_ADVANCE = 'payroll_advance';
+
+    public static function values(): array
+    {
+        return array_column(self::cases(), 'value');
+    }
+}
+```
+
+Every `'category' => TreasuryCategory::X->value` in Tasks 4-9 refers to this. The column stays
+a plain `string` — it is not an enum column, because manual vouchers must remain free text.
+
+---
+
 ## Task 5: Student financials — dues list, registration, payments
 
 The payment path is the reason the treasury schema exists. It writes **one** treasury log
@@ -2836,7 +2879,7 @@ class StudentFinanceService implements StudentFinanceServiceInterface
         return DB::transaction(function () use ($enrolment, $branchId, $employeeId, $data, $usd, $sypNew, $amount, $studentId) {
             $log = $this->treasuryService->record($branchId, $employeeId, [
                 'transaction_type' => TreasuryLogType::INCOME->value,
-                'category' => 'course_fees',
+                'category' => TreasuryCategory::COURSE_FEES->value,
                 'title' => 'Student payment',
                 'description' => $data['description'] ?? "Payment for enrolment #{$enrolment->id}",
                 'paid_usd' => $usd,
@@ -3174,7 +3217,7 @@ Expected: FAIL — `Call to undefined method ...::adjust()`.
 
             return $this->treasuryService->record($branchId, $employeeId, [
                 'transaction_type' => TreasuryLogType::INCOME->value,
-                'category' => 'fines',
+                'category' => TreasuryCategory::FINES->value,
                 'title' => 'Fine applied',
                 'description' => $data['reason'],
                 'paid_usd' => 0,
@@ -4013,7 +4056,7 @@ git add app/ routes/api.php tests/
         $this->assertNotNull($approved->actioned_at);
         // Cash left the drawer, so the treasury must show it.
         $this->assertDatabaseHas('main_treasury_logs', [
-            'category' => 'payroll_advance', 'transaction_type' => 'expense',
+            'category' => TreasuryCategory::PAYROLL_ADVANCE->value, 'transaction_type' => 'expense',
         ]);
     }
 
@@ -4057,7 +4100,7 @@ Expected: FAIL — `Call to undefined method ...::requestAdvance()`.
         return DB::transaction(function () use ($teacherId, $branchId, $employeeId, $data) {
             $log = $this->treasuryService->record($branchId, $employeeId, [
                 'transaction_type' => TreasuryLogType::EXPENSE->value,
-                'category' => 'instructor_payout',
+                'category' => TreasuryCategory::INSTRUCTOR_PAYOUT->value,
                 'title' => 'Instructor payout',
                 'description' => "Payout for teacher #{$teacherId} covering "
                     ."{$data['period_start_date']} to {$data['period_end_date']}",
@@ -4160,7 +4203,7 @@ Expected: FAIL — `Call to undefined method ...::requestAdvance()`.
                 // Cash leaves the drawer only on approval.
                 $this->treasuryService->record($advance->branch_id, $employeeId, [
                     'transaction_type' => TreasuryLogType::EXPENSE->value,
-                    'category' => 'payroll_advance',
+                    'category' => TreasuryCategory::PAYROLL_ADVANCE->value,
                     'title' => 'Payroll advance',
                     'description' => $advance->reason,
                     'paid_usd' => 0,
