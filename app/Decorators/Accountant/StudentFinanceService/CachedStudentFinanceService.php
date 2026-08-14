@@ -19,16 +19,17 @@ class CachedStudentFinanceService implements StudentFinanceServiceInterface
      * CachedTreasuryService::bump() is.
      *
      * That is safe only while no decorated method here is called from inside someone
-     * else's open transaction. It holds today because the controller opens none, and
-     * because register() calls recordPayment() on the BASE service rather than back
-     * through this decorator. INVALIDATED THE MOMENT either becomes untrue — a decorated
-     * call made inside an outer transaction would publish the new version key while its
-     * write is still uncommitted, and a concurrent reader would repopulate the cache from
-     * pre-commit state under that key and serve it for the full hour. Tasks 6 and 7 add
-     * seven more methods to this class: if any of them calls another through $this, or if
-     * a caller wraps a decorated call in DB::transaction, switch this to DB::afterCommit
-     * and accept that RefreshDatabase tests can no longer observe invalidation (Laravel 10
-     * only runs those callbacks at transaction level 0, which such tests never reach).
+     * else's open transaction. It holds today for two structural reasons: the controller
+     * is the only caller and opens no transaction, and register() reaches recordPayment()
+     * on the BASE service rather than back through this decorator. INVALIDATED THE MOMENT
+     * either becomes untrue — a decorated call made inside an outer transaction would
+     * publish the new version key while its write is still uncommitted, and a concurrent
+     * reader would repopulate the cache from pre-commit state under that key and serve it
+     * for the full hour.
+     *
+     * Tasks 6 and 7 add seven more methods here: if any of them calls another through
+     * $this, or if a caller wraps a decorated call in DB::transaction, switch this to
+     * DB::afterCommit as CachedTreasuryService does.
      */
     private function bump(): void
     {

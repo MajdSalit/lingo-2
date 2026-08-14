@@ -166,4 +166,56 @@ class StudentFinanceEndpointsTest extends TestCase
         $this->assertDoesNotMatchRegularExpression('/syp_old/i', $payment->getContent());
         $this->assertDoesNotMatchRegularExpression('/syp_old/i', $dues->getContent());
     }
+
+    private function makeEnrolment(float $paid): void
+    {
+        StudentCourse::withoutGlobalScopes()->create([
+            'student_id' => Student::factory()->create()->id,
+            'course_id' => $this->course->id,
+            'branch_id' => $this->branch->id,
+            'start_date' => now()->toDateString(),
+            'paid' => $paid, 'total_price' => 6750000,
+        ]);
+    }
+
+    /**
+     * The status filter runs in SQL, before paginate(), so the pagination block counts
+     * the rows the caller actually gets. Filtering the derived attribute after paginating
+     * made total_items report the unfiltered set and served short pages.
+     */
+    public function test_the_status_filter_counts_only_the_rows_it_returns(): void
+    {
+        // setUp already left one unpaid enrolment; add two more, plus rows in the other
+        // two states, so the unpaid set spans two pages at per_page=2 and the unfiltered
+        // total (6) differs from the filtered one (3).
+        $this->makeEnrolment(paid: 0);
+        $this->makeEnrolment(paid: 0);
+        $this->makeEnrolment(paid: 6750000);
+        $this->makeEnrolment(paid: 6750000);
+        $this->makeEnrolment(paid: 1000000);
+
+        $response = $this->getJson('/api/accountant/financials/students?status=unpaid&per_page=2')
+            ->assertOk()
+            ->assertJsonPath('pagination.total_items', 3)
+            ->assertJsonPath('pagination.total_pages', 2)
+            ->assertJsonCount(2, 'data');
+
+        foreach ($response->json('data') as $row) {
+            $this->assertSame('unpaid', $row['payment_status']);
+        }
+
+        // The second page is full rather than empty — the whole point of the fix.
+        $this->getJson('/api/accountant/financials/students?status=unpaid&per_page=2&page=2')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.payment_status', 'unpaid');
+
+        // The other two states agree with the same SQL.
+        $this->getJson('/api/accountant/financials/students?status=paid&per_page=15')
+            ->assertOk()
+            ->assertJsonPath('pagination.total_items', 2);
+        $this->getJson('/api/accountant/financials/students?status=partial&per_page=15')
+            ->assertOk()
+            ->assertJsonPath('pagination.total_items', 1);
+    }
 }

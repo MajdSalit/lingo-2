@@ -70,6 +70,29 @@ class StudentFinanceService implements StudentFinanceServiceInterface
             $query->whereHas('course', fn ($q) => $q->where('language_id', $filters['language_id']));
         }
 
+        // Filtered in SQL, BEFORE paginate(), so total_items and total_pages count the
+        // rows the caller actually gets. Filtering the derived attribute after paginating
+        // instead made pagination describe the unfiltered set: ?status=unpaid returned a
+        // short or empty page while matching rows sat on pages the metadata never
+        // admitted existed. payment_status is a function of two columns, so it is
+        // expressible as a comparison between them.
+        if (! empty($filters['status'])) {
+            $query->where(function ($q) use ($filters) {
+                match ($filters['status']) {
+                    'paid' => $q->whereColumn('paid', '>=', 'total_price'),
+                    'partial' => $q->where('paid', '>', 0)->whereColumn('paid', '<', 'total_price'),
+                    // The second clause mirrors the precedence in the match() below, where
+                    // 'paid' wins over 'unpaid'. A zero-fee enrolment has paid = 0 AND
+                    // remaining = 0; without it that row would be listed under
+                    // ?status=unpaid while the response body labelled it 'paid'.
+                    'unpaid' => $q->where('paid', '<=', 0)->whereColumn('paid', '<', 'total_price'),
+                    // Anything else (notably 'all') filters nothing, matching how
+                    // TreasuryService::transactions() treats type=all.
+                    default => $q,
+                };
+            });
+        }
+
         $page = $query->paginate($perPage);
 
         // Derived, not stored: remaining and status are always a function of the two
@@ -85,12 +108,6 @@ class StudentFinanceService implements StudentFinanceServiceInterface
 
             return $row;
         });
-
-        if (! empty($filters['status'])) {
-            $page->setCollection(
-                $page->getCollection()->where('payment_status', $filters['status'])->values()
-            );
-        }
 
         return $page;
     }
@@ -183,11 +200,20 @@ class StudentFinanceService implements StudentFinanceServiceInterface
                 'banknotes' => $data['banknotes'] ?? [],
             ]);
 
+            // The authoritative overpayment gate. The check above ran on $amount, which
+            // came from a currentRate() read taken before the transaction; record() makes
+            // its own read, so a rate change landing between the two can book more than
+            // the gate approved. Re-check the figure that was actually booked — the
+            // throw rolls back the log, the drawer balance and the serials with it.
+            if ((float) $log->amount > $remaining) {
+                throw ValidationException::withMessages([
+                    'amount' => "This payment exceeds the outstanding balance of {$remaining}.",
+                ]);
+            }
+
             // The running total moves in the same transaction as the log, so the drawer
             // and the student ledger cannot disagree. It moves by the amount the log
-            // actually booked — record() converts the USD leg at its own reading of the
-            // rate, and crediting a separately recomputed figure would let a rate change
-            // landing between the two reads put a different number in each place.
+            // actually booked, never by a separately recomputed figure.
             $enrolment->paid = (float) $enrolment->paid + (float) $log->amount;
 
             if (! empty($data['new_due_date'])) {
