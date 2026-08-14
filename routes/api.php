@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\Accountant\BootstrapController;
 use App\Http\Controllers\Api\Accountant\ExchangeRateController;
 use App\Http\Controllers\Api\Admin\CourseController;
 use App\Http\Controllers\Api\Admin\EmployeeController;
@@ -145,6 +146,8 @@ Route::middleware('auth:sanctum')->group(function () {
     |--------------------------------------------------------------------------
     */
     Route::prefix('accountant')->group(function () {
+
+        Route::get('/system/bootstrap', [BootstrapController::class, 'index']);
 
         Route::get('/settings/exchange-rates', [ExchangeRateController::class, 'show']);
         Route::put('/settings/exchange-rates', [ExchangeRateController::class, 'update']);
