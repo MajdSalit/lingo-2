@@ -22,6 +22,9 @@ return new class extends Migration
             $table->float('paid');
             $table->float('total_price');
             $table->integer('total_attended_sessions')->default(0);
+            $table->date('due_date')->nullable();
+            $table->timestamp('withdrawn_at')->nullable();
+            $table->text('withdrawal_reason')->nullable();
             $table->timestamps();
         });
     }

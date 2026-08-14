@@ -20,12 +20,15 @@ class StudentCourse extends Pivot
     protected $fillable = [
         'student_id', 'course_id', 'branch_id', 'start_date',
         'ended', 'paid', 'total_price', 'total_attended_sessions',
+        'due_date', 'withdrawn_at', 'withdrawal_reason',
     ];
 
     protected $casts = [
         'paid' => 'float',
         'total_price' => 'float',
         'ended' => 'boolean',
+        'due_date' => 'date',
+        'withdrawn_at' => 'datetime',
     ];
 
     public function student()

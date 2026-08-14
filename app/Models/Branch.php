@@ -14,6 +14,11 @@ class Branch extends Model
     protected $fillable = [
         'name', 'area_id', 'phone', 'is_active',
         'email', 'landline_number', 'address', 'description',
+        'require_100_dollar_serial',
+    ];
+
+    protected $casts = [
+        'require_100_dollar_serial' => 'boolean',
     ];
 
     // The physical location of the branch

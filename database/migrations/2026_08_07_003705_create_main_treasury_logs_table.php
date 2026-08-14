@@ -18,11 +18,24 @@ return new class extends Migration
 
             $table->enum('transaction_type', TreasuryLogType::values());
             $table->decimal('amount', 15, 2);
+            // A single payment can be part USD and part SYP-new, which one `amount`
+            // column cannot represent. `amount` stays the SYP-new-equivalent total.
+            $table->decimal('paid_usd', 15, 2)->default(0);
+            $table->decimal('paid_syp_new', 15, 2)->default(0);
+            // Stamped at write time: a receipt reprinted next year must show the rate
+            // that was actually applied, not today's.
+            $table->decimal('rate_used', 12, 2)->nullable();
             $table->string('description');
+            $table->string('category')->nullable();
+            $table->string('title')->nullable();
 
             $table->string('source_type')->nullable();
             $table->unsignedBigInteger('source_id')->nullable();
 
+            // Unique, so a voucher can be reversed at most once. Enforced by the
+            // database rather than by a service check a concurrent request could race.
+            $table->unsignedBigInteger('reversal_of_id')->nullable()->unique();
+            $table->foreign('reversal_of_id')->references('id')->on('main_treasury_logs')->nullOnDelete();
             $table->timestamps();
         });
 

@@ -24,6 +24,8 @@ return new class extends Migration
             $table->string('landline_number')->nullable();
             $table->string('address')->nullable();
             $table->text('description')->nullable();
+            // Cashiers must record the serial of every $100 note taken at this branch.
+            $table->boolean('require_100_dollar_serial')->default(true);
             $table->timestamps();
             $table->softDeletes();
         });
