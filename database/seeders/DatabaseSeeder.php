@@ -57,6 +57,14 @@ class DatabaseSeeder extends Seeder
             CommissionSeeder::class,                 // commission_rules + employee_commission_rule
             TreasurySeeder::class,                   // main_treasuries + logs + employee_ledgers
             AdminTreasurySeeder::class,              // admin_treasuries + logs (Admin dashboard revenue)
+
+            // Accountant schema (Task 1) — all depend on Treasury and Employee/Teacher
+            // rows already existing.
+            ExchangeRateSeeder::class,               // Depends on Employees
+            UsdBanknoteSerialSeeder::class,           // Depends on MainTreasuryLogs, Students
+            TreasuryClosureSeeder::class,             // Depends on MainTreasuries
+            PayrollAdvanceSeeder::class,              // Depends on Branches, Employees, Teachers
+
             PayrollSeeder::class,                    // employee_payrolls + teacher_payrolls
             ReservationFineSeeder::class,            // Depends on Sessions
             MonthlyTeacherQuotaSeeder::class,
