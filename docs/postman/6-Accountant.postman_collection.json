@@ -1,0 +1,2970 @@
+{
+  "info": {
+    "_postman_id": "6a1c9f2e-4b7d-4c88-9f31-0d5e2a6b7c40",
+    "name": "6-Accountant (Lingo backend)",
+    "description": "Accountant role — 32 endpoints, generated from the Laravel implementation and\nverified against `php artisan route:list --path=accountant`.\n\nSet {{baseUrl}} (default http://localhost/api) and run **Authentication → Login** first; its\ntest script stores {{token}}, which every other request sends as a Bearer token. Send\n`Accept: application/json` or Laravel answers with HTML error pages.\n\nDEVIATIONS FROM THE FRONTEND CDC — read these before wiring up screens\n---------------------------------------------------------------------\n1. ENVELOPE. Every response is {status, message, data}. There is no flat `success` key\n   anywhere. `status` is a boolean. List endpoints add `pagination` as a ROOT-LEVEL\n   sibling of `data` — {total_items, page_size, current_page, total_pages} — not nested\n   inside it.\n2. IDS ARE INTEGERS. `\"id\": 41`, never `\"STU-8801\"`. The human-readable code is a separate\n   field, `student_code`, and it is never accepted as a path parameter.\n3. THE OLD SYRIAN POUND IS GONE. It was cancelled before a line of this API was written,\n   so no field names it: no old-pound amount, no old-pound rate, no old-pound total, and\n   no endpoint accepts one. Every amount is `*_syp_new` (or `*_usd`), and a single\n   exchange rate governs the one remaining pair, USD to the new pound. The CDC's\n   old-currency fields have no counterpart here — drop them, do not map them to zero.\n4. CERTIFICATE STATUS IS `received`, NOT `delivered`. Sending `delivered` is a 422.\n5. ATTENDANCE IS `attended`, NOT `present`. The refusal states are `blocked_unpaid` and\n   `blocked_blacklisted`.\n6. POST /accountant/students REQUIRES AN EMAIL. users.email is NOT NULL and UNIQUE, so the\n   registration form must collect one. The CDC does not — an owner decision, not an\n   oversight.\n7. A SPLIT PAYMENT RETURNS SEVERAL VOUCHERS. One tender that settles a fine AND the course\n   fee writes one voucher per treasury category. The payment response describes ONE of\n   them and names the rest in `related_voucher_ids`. The receipt carries a `tender` block\n   whose `total_amount_syp_new` is the WHOLE amount handed over, alongside the voucher's\n   own smaller `total_amount_syp_new`. Print or sum the tender — never the single voucher —\n   when showing the student what they paid.\n8. A SUCCESSFUL INSTRUCTOR PAYOUT DOES NOT ALWAYS FLIP THE PAYROLL SHEET. Only an\n   `approved` payroll row moves to `paid`. A payout against a draft or pending_approval\n   month still records the treasury voucher and still answers 201; the sheet stays put.\n\nOTHER THINGS WORTH KNOWING\n--------------------------\n- Branch scoping is implicit. Every read is confined to the branch of the logged-in\n  employee, with ONE exception: GET /accountant/reports/branches/comparison, which is\n  cross-branch by design. An account with no employee/branch link gets 403\n  \"Unauthorized. Your account is not linked to a branch.\" from every endpoint here.\n- PUT /accountant/treasury/transactions/{id} ALWAYS answers 403. It exists so the refusal\n  is explicit; corrections go through the reverse endpoint.\n- Stubbed values, shaped correctly but not yet backed by anything: `receipt_url`,\n  `hourly_rate_syp_new` on the timesheet, and the export `download_url`.\n- Path {id} meanings differ by endpoint and are documented per request. Notably:\n  payments/adjustments/withdraw take a STUDENT id, receipts take a TREASURY VOUCHER id,\n  payout and timesheet take a TEACHER id.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "item": [
+    {
+      "name": "Authentication",
+      "description": "The Accountant API has no login of its own — it uses the shared POST /api/login. Run this first; the test script stores {{token}}.",
+      "item": [
+        {
+          "name": "Login (get token)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"accountant@linguaphone.com\",\n  \"password\": \"password\",\n  \"device_name\": \"Postman\",\n  \"device_uuid\": \"postman-accountant-001\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "device_name and device_uuid are REQUIRED. Logging in again with the same device_uuid deletes the previous token for that device. Inactive users are refused with 401.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [
+            {
+              "name": "Login (get token) — Success",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/login",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "login"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"accountant@linguaphone.com\",\n  \"password\": \"password\",\n  \"device_name\": \"Postman\",\n  \"device_uuid\": \"postman-accountant-001\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"user logged in successfully!\",\n  \"token\": \"42|aS5nox0yhqBOY4bHzppGhPhLKjZaT3IrSJNctnHC\"\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Stores the token used by every other request in this collection.",
+                  "const res = pm.response.json();",
+                  "if (res.token) { pm.collectionVariables.set('token', res.token); }"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "System",
+      "description": "One call the app makes on launch.",
+      "item": [
+        {
+          "name": "Bootstrap",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/system/bootstrap",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "system",
+                "bootstrap"
+              ]
+            },
+            "description": "403 when the account is not linked to a branch — every Accountant endpoint answers that same 403."
+          },
+          "response": [
+            {
+              "name": "Bootstrap — Success",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/accountant/system/bootstrap",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "accountant",
+                    "system",
+                    "bootstrap"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Bootstrap data retrieved successfully.\",\n  \"data\": {\n    \"current_user\": {\n      \"id\": 3,\n      \"full_name\": \"Samer Homsi\",\n      \"job_title\": \"Accountant\",\n      \"branch_id\": 1,\n      \"branch_name\": \"Damascus — Main\"\n    },\n    \"current_exchange_rate\": {\n      \"syp_new_rate\": 15000.0,\n      \"updated_at\": \"2026-08-15T09:12:44+00:00\"\n    },\n    \"branch_settings\": {\n      \"require_100_dollar_serial\": true\n    },\n    \"server_time\": \"2026-08-15T10:30:00+00:00\"\n  }\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Users",
+      "description": "Staff list and creation. Branch-scoped: you see your own branch only.",
+      "item": [
+        {
+          "name": "List staff users",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "users"
+              ]
+            },
+            "description": "`id` is the USER id, not the employee id — the same id the rest of the API carries. full_name is assembled server-side from first_name and last_name; `users` has no name column."
+          },
+          "response": [
+            {
+              "name": "List staff users — Success",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/accountant/users",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "accountant",
+                    "users"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Staff users retrieved successfully.\",\n  \"data\": [\n    {\n      \"id\": 3,\n      \"full_name\": \"Samer Homsi\",\n      \"job_title\": \"Accountant\",\n      \"branch_id\": 1,\n      \"branch_name\": \"Damascus — Main\"\n    },\n    {\n      \"id\": 6,\n      \"full_name\": \"Lina Aziz\",\n      \"job_title\": \"Secretary\",\n      \"branch_id\": 1,\n      \"branch_name\": \"Damascus — Main\"\n    }\n  ]\n}"
+            }
+          ]
+        },
+        {
+          "name": "Create staff user",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "users"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"first_name\": \"Rana\",\n  \"middle_name\": \"Ahmad\",\n  \"last_name\": \"Khoury\",\n  \"email\": \"rana.khoury@linguaphone.com\",\n  \"phone_number\": \"0999123456\",\n  \"password\": \"password123\",\n  \"role_id\": 2\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "The new employee is attached to the CALLER's branch — there is no branch_id field. role_id must exist in `roles`. A duplicate email answers 422. `data` is null on purpose: the create returns no body."
+          },
+          "response": [
+            {
+              "name": "Create staff user — Success",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/accountant/users",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "accountant",
+                    "users"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"first_name\": \"Rana\",\n  \"middle_name\": \"Ahmad\",\n  \"last_name\": \"Khoury\",\n  \"email\": \"rana.khoury@linguaphone.com\",\n  \"phone_number\": \"0999123456\",\n  \"password\": \"password123\",\n  \"role_id\": 2\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Staff user created successfully.\",\n  \"data\": null\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Settings — Exchange Rates",
+      "description": "One rate for the whole institute. There is only ONE currency pair: USD to the new Syrian pound. The old pound was cancelled and appears nowhere.",
+      "item": [
+        {
+          "name": "Get current rate",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/settings/exchange-rates",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "settings",
+                "exchange-rates"
+              ]
+            },
+            "description": "`data` is null when no rate has ever been set."
+          },
+          "response": [
+            {
+              "name": "Get current rate — Success",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/accountant/settings/exchange-rates",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "accountant",
+                    "settings",
+                    "exchange-rates"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Exchange rate retrieved successfully.\",\n  \"data\": {\n    \"id\": 4,\n    \"syp_new_rate\": 15000.0,\n    \"notes\": \"Central bank mid-rate, 15 Aug.\",\n    \"updated_by\": \"Samer Homsi\",\n    \"created_at\": \"2026-08-15T09:12:44+00:00\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Update rate",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/settings/exchange-rates",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "settings",
+                "exchange-rates"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"syp_new_rate\": 15250,\n  \"notes\": \"Central bank mid-rate, 15 Aug.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Rates are append-only: an update writes a NEW row, it never edits the old one, so history stays honest. syp_new_rate must be > 0."
+          },
+          "response": [
+            {
+              "name": "Update rate — Success",
+              "originalRequest": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/accountant/settings/exchange-rates",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "accountant",
+                    "settings",
+                    "exchange-rates"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"syp_new_rate\": 15250,\n  \"notes\": \"Central bank mid-rate, 15 Aug.\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Exchange rate updated successfully.\",\n  \"data\": {\n    \"id\": 5,\n    \"syp_new_rate\": 15250.0,\n    \"notes\": \"Central bank mid-rate, 15 Aug.\",\n    \"updated_by\": \"Samer Homsi\",\n    \"created_at\": \"2026-08-15T09:12:44+00:00\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Rate history",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/settings/exchange-rates/history?per_page=15&page=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "settings",
+                "exchange-rates",
+                "history"
+              ],
+              "query": [
+                {
+                  "key": "per_page",
+                  "value": "15"
+                },
+                {
+                  "key": "page",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "`pagination` is a ROOT-level sibling of `data`, not nested inside it."
+          },
+          "response": [
+            {
+              "name": "Rate history — Success",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/accountant/settings/exchange-rates/history?per_page=15&page=1",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "accountant",
+                    "settings",
+                    "exchange-rates",
+                    "history"
+                  ],
+                  "query": [
+                    {
+                      "key": "per_page",
+                      "value": "15"
+                    },
+                    {
+                      "key": "page",
+                      "value": "1"
+                    }
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Exchange rate history retrieved successfully.\",\n  \"data\": [\n    {\n      \"id\": 5,\n      \"syp_new_rate\": 15250.0,\n      \"notes\": \"Central bank mid-rate, 15 Aug.\",\n      \"updated_by\": \"Samer Homsi\",\n      \"created_at\": \"2026-08-15T09:12:44+00:00\"\n    },\n    {\n      \"id\": 4,\n      \"syp_new_rate\": 15000.0,\n      \"notes\": \"Central bank mid-rate, 15 Aug.\",\n      \"updated_by\": \"Samer Homsi\",\n      \"created_at\": \"2026-08-15T09:12:44+00:00\"\n    }\n  ],\n  \"pagination\": {\n    \"total_items\": 2,\n    \"page_size\": 15,\n    \"current_page\": 1,\n    \"total_pages\": 1\n  }\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Treasury",
+      "description": "The branch drawer: vouchers in, vouchers out, and the daily close.",
+      "item": [
+        {
+          "name": "List transactions",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/treasury/transactions?date=2026-08-15&type=income&search=Khoury&per_page=15&page=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "treasury",
+                "transactions"
+              ],
+              "query": [
+                {
+                  "key": "date",
+                  "value": "2026-08-15"
+                },
+                {
+                  "key": "type",
+                  "value": "income"
+                },
+                {
+                  "key": "search",
+                  "value": "Khoury"
+                },
+                {
+                  "key": "per_page",
+                  "value": "15"
+                },
+                {
+                  "key": "page",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "`type` is `income` or `expense`. `stats` is for the date in the filter, defaulting to today. `fine_income_syp_new` is the slice of today's income booked under the `fines` category."
+          },
+          "response": [
+            {
+              "name": "List transactions — Success",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/accountant/treasury/transactions?date=2026-08-15&type=income&search=Khoury&per_page=15&page=1",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "accountant",
+                    "treasury",
+                    "transactions"
+                  ],
+                  "query": [
+                    {
+                      "key": "date",
+                      "value": "2026-08-15"
+                    },
+                    {
+                      "key": "type",
+                      "value": "income"
+                    },
+                    {
+                      "key": "search",
+                      "value": "Khoury"
+                    },
+                    {
+                      "key": "per_page",
+                      "value": "15"
+                    },
+                    {
+                      "key": "page",
+                      "value": "1"
+                    }
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Treasury transactions retrieved successfully.\",\n  \"data\": {\n    \"transactions\": [\n      {\n        \"id\": 812,\n        \"type\": \"income\",\n        \"category\": \"course_fees\",\n        \"title\": \"Course fee — Rana Khoury\",\n        \"description\": \"Instalment 2 of 3\",\n        \"total_amount_syp_new\": 1500000.0,\n        \"payments_breakdown\": {\n          \"usd\": 100.0,\n          \"syp_new\": 0.0\n        },\n        \"rate_used\": 15000.0,\n        \"reversal_of_id\": null,\n        \"date\": \"2026-08-15\",\n        \"created_by\": \"Samer Homsi\"\n      }\n    ],\n    \"stats\": {\n      \"cash_balance_syp_new\": 42000000.0,\n      \"today_income_syp_new\": 1500000.0,\n      \"today_expenses_syp_new\": 500000.0,\n      \"fine_income_syp_new\": 375000.0\n    }\n  },\n  \"pagination\": {\n    \"total_items\": 1,\n    \"page_size\": 15,\n    \"current_page\": 1,\n    \"total_pages\": 1\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Record a voucher",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/treasury/transactions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "treasury",
+                "transactions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"transaction_type\": \"expense\",\n  \"category\": \"instructor_payout\",\n  \"title\": \"Generator fuel\",\n  \"description\": \"August diesel\",\n  \"paid_syp_new\": 500000,\n  \"paid_usd\": 0\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "At least one of paid_usd / paid_syp_new is required. USD is converted at the CURRENT rate and the rate used is stored on the row, so a reprint reproduces the original. Send `banknotes` ([{serial_number, denomination}]) when USD 100 notes are taken and the branch requires serials."
+          },
+          "response": [
+            {
+              "name": "Record a voucher — Success",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/accountant/treasury/transactions",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "accountant",
+                    "treasury",
+                    "transactions"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"transaction_type\": \"expense\",\n  \"category\": \"instructor_payout\",\n  \"title\": \"Generator fuel\",\n  \"description\": \"August diesel\",\n  \"paid_syp_new\": 500000,\n  \"paid_usd\": 0\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Treasury voucher recorded successfully.\",\n  \"data\": {\n    \"id\": 813,\n    \"type\": \"expense\",\n    \"category\": \"instructor_payout\",\n    \"title\": \"Generator fuel\",\n    \"description\": \"August diesel\",\n    \"total_amount_syp_new\": 500000.0,\n    \"payments_breakdown\": {\n      \"usd\": 0.0,\n      \"syp_new\": 500000.0\n    },\n    \"rate_used\": 15000.0,\n    \"reversal_of_id\": null,\n    \"date\": \"2026-08-15\",\n    \"created_by\": \"Samer Homsi\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Edit a voucher (refused by policy)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/treasury/transactions/812",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "treasury",
+                "transactions",
+                "812"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"corrected title\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "The route exists so the frontend gets a clear, stable refusal instead of a 404. It ALWAYS answers 403 — corrections go through POST /treasury/transactions/{id}/reverse so the ledger keeps both sides of the mistake."
+          },
+          "response": [
+            {
+              "name": "Edit a voucher — Refused (403)",
+              "originalRequest": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/accountant/treasury/transactions/812",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "accountant",
+                    "treasury",
+                    "transactions",
+                    "812"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"title\": \"corrected title\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": false,\n  \"message\": \"Editing a treasury voucher is not permitted. Use a reversing entry instead.\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Reverse a voucher",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/treasury/transactions/812/reverse",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "treasury",
+                "transactions",
+                "812",
+                "reverse"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reversal_reason\": \"Wrong student credited.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Writes a mirrored voucher pointing back at the original through `reversal_of_id`. The original is left untouched."
+          },
+          "response": [
+            {
+              "name": "Reverse a voucher — Success",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/accountant/treasury/transactions/812/reverse",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "accountant",
+                    "treasury",
+                    "transactions",
+                    "812",
+                    "reverse"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"reversal_reason\": \"Wrong student credited.\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Transaction reversed successfully.\",\n  \"data\": {\n    \"id\": 814,\n    \"type\": \"expense\",\n    \"category\": \"course_fees\",\n    \"title\": \"Course fee — Rana Khoury\",\n    \"description\": \"Reversal of #812 — Wrong student credited.\",\n    \"total_amount_syp_new\": 1500000.0,\n    \"payments_breakdown\": {\n      \"usd\": 100.0,\n      \"syp_new\": 0.0\n    },\n    \"rate_used\": 15000.0,\n    \"reversal_of_id\": 812,\n    \"date\": \"2026-08-15\",\n    \"created_by\": \"Samer Homsi\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Close the drawer",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/treasury/closures",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "treasury",
+                "closures"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"treasury_id\": 1,\n  \"closure_date\": \"2026-08-15\",\n  \"actual_syp_new\": 41950000,\n  \"notes\": \"Short by one 50k note.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "treasury_id must belong to YOUR branch — naming another branch's drawer is a 422, not a 403. One closure per drawer per date."
+          },
+          "response": [
+            {
+              "name": "Close the drawer — Success",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/accountant/treasury/closures",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "accountant",
+                    "treasury",
+                    "closures"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"treasury_id\": 1,\n  \"closure_date\": \"2026-08-15\",\n  \"actual_syp_new\": 41950000,\n  \"notes\": \"Short by one 50k note.\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Treasury closed successfully.\",\n  \"data\": {\n    \"id\": 22,\n    \"closure_date\": \"2026-08-15\",\n    \"expected_syp_new\": 42000000.0,\n    \"actual_syp_new\": 41950000.0,\n    \"discrepancy_syp_new\": -50000.0,\n    \"notes\": \"Short by one 50k note.\",\n    \"is_locked\": true\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "USD banknote serials",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/treasury/usd-serials?serial_number=MB12345678A&student_id=41&per_page=15&page=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "treasury",
+                "usd-serials"
+              ],
+              "query": [
+                {
+                  "key": "serial_number",
+                  "value": "MB12345678A"
+                },
+                {
+                  "key": "student_id",
+                  "value": "41"
+                },
+                {
+                  "key": "per_page",
+                  "value": "15"
+                },
+                {
+                  "key": "page",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "Both filters are optional; send neither to list the whole register."
+          },
+          "response": [
+            {
+              "name": "USD banknote serials — Success",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/accountant/treasury/usd-serials?serial_number=MB12345678A&student_id=41&per_page=15&page=1",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "accountant",
+                    "treasury",
+                    "usd-serials"
+                  ],
+                  "query": [
+                    {
+                      "key": "serial_number",
+                      "value": "MB12345678A"
+                    },
+                    {
+                      "key": "student_id",
+                      "value": "41"
+                    },
+                    {
+                      "key": "per_page",
+                      "value": "15"
+                    },
+                    {
+                      "key": "page",
+                      "value": "1"
+                    }
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"USD banknote serials retrieved successfully.\",\n  \"data\": [\n    {\n      \"id\": 77,\n      \"serial_number\": \"MB12345678A\",\n      \"denomination\": 100.0,\n      \"student_id\": 41,\n      \"student_name\": \"Rana Khoury\",\n      \"student_code\": \"STU-2026-0041\",\n      \"transaction_id\": 812,\n      \"received_at\": \"2026-08-15T10:31:02+00:00\"\n    }\n  ],\n  \"pagination\": {\n    \"total_items\": 1,\n    \"page_size\": 15,\n    \"current_page\": 1,\n    \"total_pages\": 1\n  }\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Students & Financials",
+      "description": "Dues, registration, payments, fines, statements and receipts.",
+      "item": [
+        {
+          "name": "Student dues list",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/financials/students?search=Khoury&language_id=1&status=partially_paid&per_page=15&page=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "financials",
+                "students"
+              ],
+              "query": [
+                {
+                  "key": "search",
+                  "value": "Khoury"
+                },
+                {
+                  "key": "language_id",
+                  "value": "1"
+                },
+                {
+                  "key": "status",
+                  "value": "partially_paid"
+                },
+                {
+                  "key": "per_page",
+                  "value": "15"
+                },
+                {
+                  "key": "page",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "total_fee_syp_new INCLUDES unsettled fines, so total − paid == remaining always holds."
+          },
+          "response": [
+            {
+              "name": "Student dues list — Success",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/accountant/financials/students?search=Khoury&language_id=1&status=partially_paid&per_page=15&page=1",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "accountant",
+                    "financials",
+                    "students"
+                  ],
+                  "query": [
+                    {
+                      "key": "search",
+                      "value": "Khoury"
+                    },
+                    {
+                      "key": "language_id",
+                      "value": "1"
+                    },
+                    {
+                      "key": "status",
+                      "value": "partially_paid"
+                    },
+                    {
+                      "key": "per_page",
+                      "value": "15"
+                    },
+                    {
+                      "key": "page",
+                      "value": "1"
+                    }
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Student dues retrieved successfully.\",\n  \"data\": [\n    {\n      \"id\": 51,\n      \"student_id\": 41,\n      \"student_code\": \"STU-2026-0041\",\n      \"student_name\": \"Rana Khoury\",\n      \"phone\": \"0999123456\",\n      \"language\": \"English\",\n      \"level\": \"B1\",\n      \"course_name\": \"English B1 — Evening\",\n      \"total_fee_syp_new\": 4500000.0,\n      \"paid_amount_syp_new\": 3000000.0,\n      \"remaining_amount_syp_new\": 1500000.0,\n      \"payment_status\": \"partially_paid\",\n      \"due_date\": \"2026-09-01\"\n    }\n  ],\n  \"pagination\": {\n    \"total_items\": 1,\n    \"page_size\": 15,\n    \"current_page\": 1,\n    \"total_pages\": 1\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Register a student",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/students",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "students"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"first_name\": \"Rana\",\n  \"middle_name\": \"Ahmad\",\n  \"last_name\": \"Khoury\",\n  \"email\": \"rana.khoury@example.com\",\n  \"phone_number\": \"0999123456\",\n  \"password\": \"password123\",\n  \"residence_area_id\": 3,\n  \"course_id\": 7,\n  \"start_date\": \"2026-09-01\",\n  \"due_date\": \"2026-10-01\",\n  \"total_fee_syp_new\": 4500000,\n  \"initial_payment_syp_new\": 0,\n  \"initial_payment_usd\": 100,\n  \"banknotes\": [\n    {\n      \"serial_number\": \"MB12345678A\",\n      \"denomination\": 100\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "`email` is REQUIRED — users.email is NOT NULL and UNIQUE. The frontend CDC does not collect it; that is an owner decision, collect it. course_id must belong to YOUR branch. An initial payment is optional: omit both initial_payment_* keys to enrol with nothing paid."
+          },
+          "response": [
+            {
+              "name": "Register a student — Success",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/accountant/students",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "accountant",
+                    "students"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"first_name\": \"Rana\",\n  \"middle_name\": \"Ahmad\",\n  \"last_name\": \"Khoury\",\n  \"email\": \"rana.khoury@example.com\",\n  \"phone_number\": \"0999123456\",\n  \"password\": \"password123\",\n  \"residence_area_id\": 3,\n  \"course_id\": 7,\n  \"start_date\": \"2026-09-01\",\n  \"due_date\": \"2026-10-01\",\n  \"total_fee_syp_new\": 4500000,\n  \"initial_payment_syp_new\": 0,\n  \"initial_payment_usd\": 100,\n  \"banknotes\": [\n    {\n      \"serial_number\": \"MB12345678A\",\n      \"denomination\": 100\n    }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Student registered successfully.\",\n  \"data\": {\n    \"id\": 41,\n    \"student_code\": \"STU-2026-0041\",\n    \"student_name\": \"Rana Khoury\",\n    \"phone\": \"0999123456\",\n    \"email\": \"rana.khoury@example.com\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Record a payment",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/financials/students/41/payments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "financials",
+                "students",
+                "41",
+                "payments"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"paid_usd\": 100,\n  \"paid_syp_new\": 0,\n  \"description\": \"Instalment 2 of 3\",\n  \"new_due_date\": \"2026-10-01\",\n  \"banknotes\": [\n    {\n      \"serial_number\": \"MB12345678A\",\n      \"denomination\": 100\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "The {id} in the path is the STUDENT id, not the enrolment id — the active enrolment is resolved server-side. A payment that settles a fine AND the course fee writes ONE VOUCHER PER CATEGORY: this response describes one of them, and `related_voucher_ids` names the others. Sum them, or print the receipt, to see the whole tender."
+          },
+          "response": [
+            {
+              "name": "Record a payment — Success",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/accountant/financials/students/41/payments",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "accountant",
+                    "financials",
+                    "students",
+                    "41",
+                    "payments"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"paid_usd\": 100,\n  \"paid_syp_new\": 0,\n  \"description\": \"Instalment 2 of 3\",\n  \"new_due_date\": \"2026-10-01\",\n  \"banknotes\": [\n    {\n      \"serial_number\": \"MB12345678A\",\n      \"denomination\": 100\n    }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Payment recorded successfully.\",\n  \"data\": {\n    \"id\": 812,\n    \"type\": \"income\",\n    \"category\": \"course_fees\",\n    \"title\": \"Course fee — Rana Khoury\",\n    \"description\": \"Instalment 2 of 3\",\n    \"total_amount_syp_new\": 1500000.0,\n    \"payments_breakdown\": {\n      \"usd\": 100.0,\n      \"syp_new\": 0.0\n    },\n    \"rate_used\": 15000.0,\n    \"reversal_of_id\": null,\n    \"date\": \"2026-08-15\",\n    \"created_by\": \"Samer Homsi\",\n    \"enrolment_id\": 51,\n    \"related_voucher_ids\": [\n      811\n    ]\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Levy a fine",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/financials/students/41/adjustments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "financials",
+                "students",
+                "41",
+                "adjustments"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"fine\",\n  \"amount_syp_new\": 375000,\n  \"reason\": \"Late payment penalty\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "`type` accepts `fine` only. A fine is its own receivable — it does NOT inflate the course price — and the levy writes a zero-cash treasury voucher so the ledger records the charge. amount must be > 0."
+          },
+          "response": [
+            {
+              "name": "Levy a fine — Success",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/accountant/financials/students/41/adjustments",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "accountant",
+                    "financials",
+                    "students",
+                    "41",
+                    "adjustments"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"type\": \"fine\",\n  \"amount_syp_new\": 375000,\n  \"reason\": \"Late payment penalty\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Adjustment applied successfully.\",\n  \"data\": {\n    \"id\": 815,\n    \"student_id\": 41,\n    \"type\": \"fine\",\n    \"amount_syp_new\": 375000.0,\n    \"reason\": \"Late payment penalty\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Student statement",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/reports/students/41/statement",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "reports",
+                "students",
+                "41",
+                "statement"
+              ]
+            },
+            "description": "Running ledger for the student's ACTIVE enrolment. Row `type` is one of `initial_fee`, `payment`, `fine`, `reversal`. Negative amounts are charges, positive are credits; `balance_syp_new` is negative while money is owed."
+          },
+          "response": [
+            {
+              "name": "Student statement — Success",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/accountant/reports/students/41/statement",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "accountant",
+                    "reports",
+                    "students",
+                    "41",
+                    "statement"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Student statement retrieved successfully.\",\n  \"data\": {\n    \"student_id\": 41,\n    \"student_code\": \"STU-2026-0041\",\n    \"student_name\": \"Rana Khoury\",\n    \"total_fee_syp_new\": 4875000.0,\n    \"total_paid_syp_new\": 3000000.0,\n    \"remaining_balance_syp_new\": 1875000.0,\n    \"transactions\": [\n      {\n        \"id\": null,\n        \"date\": \"2026-09-01\",\n        \"type\": \"initial_fee\",\n        \"description\": \"Course fee — English B1 — Evening\",\n        \"amount_syp_new\": -4500000.0,\n        \"balance_syp_new\": -4500000.0\n      },\n      {\n        \"id\": 811,\n        \"date\": \"2026-09-01\",\n        \"type\": \"payment\",\n        \"description\": \"Instalment 1 of 3\",\n        \"amount_syp_new\": 3000000.0,\n        \"balance_syp_new\": -1500000.0,\n        \"receipt_number\": 811\n      },\n      {\n        \"id\": 815,\n        \"date\": \"2026-09-20\",\n        \"type\": \"fine\",\n        \"description\": \"Late payment penalty\",\n        \"amount_syp_new\": -375000.0,\n        \"balance_syp_new\": -1875000.0\n      }\n    ]\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Print a receipt",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/financials/receipts/812/print",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "financials",
+                "receipts",
+                "812",
+                "print"
+              ]
+            },
+            "description": "The {id} is the TREASURY VOUCHER id (`receipt_number`), not the student id. `total_amount_syp_new` is this voucher's own amount; the `tender` block is the WHOLE amount handed over and is present on every receipt — a single-voucher payment simply yields one line. Asking for a receipt on a non-payment voucher, or on a reversal, answers 422 with an explanation. receipt_url is a STUB: no PDF is written yet."
+          },
+          "response": [
+            {
+              "name": "Print a receipt — Success",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/accountant/financials/receipts/812/print",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "accountant",
+                    "financials",
+                    "receipts",
+                    "812",
+                    "print"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Receipt retrieved successfully.\",\n  \"data\": {\n    \"receipt_number\": 812,\n    \"date\": \"2026-08-15T10:31:02+00:00\",\n    \"student_name\": \"Rana Khoury\",\n    \"student_code\": \"STU-2026-0041\",\n    \"course_title\": \"English B1 — Evening\",\n    \"branch_name\": \"Damascus — Main\",\n    \"cashier_name\": \"Samer Homsi\",\n    \"payment_breakdown_syp\": {\n      \"syp_new_amount\": 0.0,\n      \"exchange_rate_used\": 15000.0\n    },\n    \"paid_amount_usd\": 100.0,\n    \"total_amount_syp_new\": 1125000.0,\n    \"tender\": {\n      \"voucher_ids\": [\n        812,\n        816\n      ],\n      \"total_amount_syp_new\": 1500000.0,\n      \"paid_amount_usd\": 100.0,\n      \"paid_amount_syp_new\": 0.0,\n      \"lines\": [\n        {\n          \"voucher_id\": 812,\n          \"category\": \"course_fees\",\n          \"description\": \"Instalment 2 of 3\",\n          \"amount_syp_new\": 1125000.0,\n          \"paid_usd\": 75.0,\n          \"paid_syp_new\": 0.0\n        },\n        {\n          \"voucher_id\": 816,\n          \"category\": \"fines\",\n          \"description\": \"Late payment penalty\",\n          \"amount_syp_new\": 375000.0,\n          \"paid_usd\": 25.0,\n          \"paid_syp_new\": 0.0\n        }\n      ]\n    },\n    \"remaining_balance_syp_new\": 1500000.0,\n    \"qr_code_data\": \"812|STU-2026-0041|1125000\",\n    \"receipt_url\": \"/receipts/812.pdf\"\n  }\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Attendance & Withdrawal",
+      "description": "The door check, and closing an enrolment.",
+      "item": [
+        {
+          "name": "Record attendance",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/attendance/sessions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "attendance",
+                "sessions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reservation_id\": 903\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "`attendance_status` is `attended` — NOT `present`. A refusal answers 403 with status:false and the SAME data payload (`attendance_status`: `blocked_unpaid` or `blocked_blacklisted`, plus the balance that caused it) so the door screen needs no second call. Owing money does not block on its own — only an overdue balance does."
+          },
+          "response": [
+            {
+              "name": "Record attendance — Success",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/accountant/attendance/sessions",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "accountant",
+                    "attendance",
+                    "sessions"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"reservation_id\": 903\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Attendance recorded successfully.\",\n  \"data\": {\n    \"is_allowed\": true,\n    \"attendance_status\": \"attended\",\n    \"remaining_balance_syp_new\": 1500000.0,\n    \"reason\": null\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Withdraw a student",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/students/41/withdraw",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "students",
+                "41",
+                "withdraw"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"withdrawal_reason\": \"Relocated to Aleppo\",\n  \"notes\": \"Requested by phone\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "`notes` is accepted for contract compatibility and then discarded — there is no column for it. refund_amount_syp_new is always 0: withdrawing refunds nothing by policy."
+          },
+          "response": [
+            {
+              "name": "Withdraw a student — Success",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/accountant/students/41/withdraw",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "accountant",
+                    "students",
+                    "41",
+                    "withdraw"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"withdrawal_reason\": \"Relocated to Aleppo\",\n  \"notes\": \"Requested by phone\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Student withdrawn successfully.\",\n  \"data\": {\n    \"student_id\": 41,\n    \"course_id\": 7,\n    \"withdrawn_at\": \"2026-08-15 13:20:00\",\n    \"withdrawal_reason\": \"Relocated to Aleppo\",\n    \"refund_amount_syp_new\": 0\n  }\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Certificates",
+      "description": "Certificate requests and their state.",
+      "item": [
+        {
+          "name": "List certificate requests",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/certificates?status=pending&per_page=15&page=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "certificates"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "pending"
+                },
+                {
+                  "key": "per_page",
+                  "value": "15"
+                },
+                {
+                  "key": "page",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "`status` is one of pending | paid | received | cancelled."
+          },
+          "response": [
+            {
+              "name": "List certificate requests — Success",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/accountant/certificates?status=pending&per_page=15&page=1",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "accountant",
+                    "certificates"
+                  ],
+                  "query": [
+                    {
+                      "key": "status",
+                      "value": "pending"
+                    },
+                    {
+                      "key": "per_page",
+                      "value": "15"
+                    },
+                    {
+                      "key": "page",
+                      "value": "1"
+                    }
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Certificate requests retrieved successfully.\",\n  \"data\": [\n    {\n      \"id\": 17,\n      \"student_id\": 41,\n      \"student_code\": \"STU-2026-0041\",\n      \"student_name\": \"Rana Khoury\",\n      \"course_title\": \"English B1 — Evening\",\n      \"branch_id\": 1,\n      \"price\": 150000.0,\n      \"status\": \"received\",\n      \"paid_at\": \"2026-08-10 11:02:31\",\n      \"delivered_at\": \"2026-08-15 10:41:09\",\n      \"created_at\": \"2026-08-01 09:00:00\"\n    }\n  ],\n  \"pagination\": {\n    \"total_items\": 1,\n    \"page_size\": 15,\n    \"current_page\": 1,\n    \"total_pages\": 1\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Update certificate status",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/certificates/17/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "certificates",
+                "17",
+                "status"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"received\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "The final state is `received`, NOT `delivered` — that is what the enum and the column store, and what this endpoint accepts. (The response still carries a `delivered_at` timestamp; the column kept its name.)"
+          },
+          "response": [
+            {
+              "name": "Update certificate status — Success",
+              "originalRequest": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/accountant/certificates/17/status",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "accountant",
+                    "certificates",
+                    "17",
+                    "status"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"received\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Certificate request updated successfully.\",\n  \"data\": {\n    \"id\": 17,\n    \"student_id\": 41,\n    \"student_code\": \"STU-2026-0041\",\n    \"student_name\": \"Rana Khoury\",\n    \"course_title\": \"English B1 — Evening\",\n    \"branch_id\": 1,\n    \"price\": 150000.0,\n    \"status\": \"received\",\n    \"paid_at\": \"2026-08-10 11:02:31\",\n    \"delivered_at\": \"2026-08-15 10:41:09\",\n    \"created_at\": \"2026-08-01 09:00:00\"\n  }\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Payroll",
+      "description": "The monthly sheet, deductions, payouts and advances.",
+      "item": [
+        {
+          "name": "Consolidated sheet",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/payroll/consolidated?month=8&year=2026",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "payroll",
+                "consolidated"
+              ],
+              "query": [
+                {
+                  "key": "month",
+                  "value": "8"
+                },
+                {
+                  "key": "year",
+                  "value": "2026"
+                }
+              ]
+            },
+            "description": "Defaults to the current month. `approval_status` is the sheet's LEAST-advanced row: empty | draft | pending_approval | approved | paid."
+          },
+          "response": [
+            {
+              "name": "Consolidated sheet — Success",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/accountant/payroll/consolidated?month=8&year=2026",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "accountant",
+                    "payroll",
+                    "consolidated"
+                  ],
+                  "query": [
+                    {
+                      "key": "month",
+                      "value": "8"
+                    },
+                    {
+                      "key": "year",
+                      "value": "2026"
+                    }
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Consolidated payroll sheet retrieved successfully.\",\n  \"data\": {\n    \"month\": 8,\n    \"year\": 2026,\n    \"approval_status\": \"pending_approval\",\n    \"staff\": [\n      {\n        \"id\": 21,\n        \"employee_id\": 6,\n        \"staff_name\": \"Lina Aziz\",\n        \"base_salary_syp_new\": 3000000.0,\n        \"commissions_syp_new\": 250000.0,\n        \"deductions_syp_new\": 100000.0,\n        \"net_pay_syp_new\": 3150000.0,\n        \"status\": \"pending_approval\"\n      }\n    ],\n    \"teachers\": [\n      {\n        \"id\": 33,\n        \"teacher_id\": 4,\n        \"staff_name\": \"Omar Nasser\",\n        \"sessions\": 24,\n        \"gross_salary_syp_new\": 4800000.0,\n        \"advance_syp_new\": 500000.0,\n        \"deductions_syp_new\": 0.0,\n        \"net_salary_syp_new\": 4300000.0,\n        \"status\": \"pending_approval\"\n      }\n    ],\n    \"totals\": {\n      \"staff_net_pay_syp_new\": 3150000.0,\n      \"teachers_net_salary_syp_new\": 4300000.0\n    }\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Submit sheet for approval",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/payroll/consolidated/submit-for-approval",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "payroll",
+                "consolidated",
+                "submit-for-approval"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"month\": 8,\n  \"year\": 2026\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Moves `draft` rows to `pending_approval` and reads the sheet back, so the caller sees its new standing rather than just a count."
+          },
+          "response": [
+            {
+              "name": "Submit sheet for approval — Success",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/accountant/payroll/consolidated/submit-for-approval",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "accountant",
+                    "payroll",
+                    "consolidated",
+                    "submit-for-approval"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"month\": 8,\n  \"year\": 2026\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Payroll sheet submitted for approval successfully.\",\n  \"data\": {\n    \"submitted_count\": 2,\n    \"sheet\": {\n      \"month\": 8,\n      \"year\": 2026,\n      \"approval_status\": \"pending_approval\",\n      \"staff\": [\n        {\n          \"id\": 21,\n          \"employee_id\": 6,\n          \"staff_name\": \"Lina Aziz\",\n          \"base_salary_syp_new\": 3000000.0,\n          \"commissions_syp_new\": 250000.0,\n          \"deductions_syp_new\": 100000.0,\n          \"net_pay_syp_new\": 3150000.0,\n          \"status\": \"pending_approval\"\n        }\n      ],\n      \"teachers\": [\n        {\n          \"id\": 33,\n          \"teacher_id\": 4,\n          \"staff_name\": \"Omar Nasser\",\n          \"sessions\": 24,\n          \"gross_salary_syp_new\": 4800000.0,\n          \"advance_syp_new\": 500000.0,\n          \"deductions_syp_new\": 0.0,\n          \"net_salary_syp_new\": 4300000.0,\n          \"status\": \"pending_approval\"\n        }\n      ],\n      \"totals\": {\n        \"staff_net_pay_syp_new\": 3150000.0,\n        \"teachers_net_salary_syp_new\": 4300000.0\n      }\n    }\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Deductions log",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/payroll/deductions-log?employee_id=6&per_page=15&page=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "payroll",
+                "deductions-log"
+              ],
+              "query": [
+                {
+                  "key": "employee_id",
+                  "value": "6"
+                },
+                {
+                  "key": "per_page",
+                  "value": "15"
+                },
+                {
+                  "key": "page",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "`amount_syp_new` is stored NEGATIVE — the sign is kept so the row still reads correctly when summed with the rest of the ledger."
+          },
+          "response": [
+            {
+              "name": "Deductions log — Success",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/accountant/payroll/deductions-log?employee_id=6&per_page=15&page=1",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "accountant",
+                    "payroll",
+                    "deductions-log"
+                  ],
+                  "query": [
+                    {
+                      "key": "employee_id",
+                      "value": "6"
+                    },
+                    {
+                      "key": "per_page",
+                      "value": "15"
+                    },
+                    {
+                      "key": "page",
+                      "value": "1"
+                    }
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Payroll deductions log retrieved successfully.\",\n  \"data\": [\n    {\n      \"id\": 12,\n      \"employee_id\": 6,\n      \"staff_name\": \"Lina Aziz\",\n      \"amount_syp_new\": -100000.0,\n      \"description\": \"Late arrivals — August\",\n      \"source_type\": \"manual\",\n      \"source_id\": null,\n      \"date\": \"2026-08-14\"\n    }\n  ],\n  \"pagination\": {\n    \"total_items\": 1,\n    \"page_size\": 15,\n    \"current_page\": 1,\n    \"total_pages\": 1\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Pay an instructor",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/financials/instructors/4/payout",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "financials",
+                "instructors",
+                "4",
+                "payout"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"paid_usd\": 0,\n  \"paid_syp_new\": 4300000,\n  \"period_start_date\": \"2026-08-01\",\n  \"period_end_date\": \"2026-08-31\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "The {id} is the TEACHER id. A successful payout does NOT always flip the payroll sheet: only an `approved` row moves to `paid`. A payout against a draft or pending_approval month still writes the treasury voucher and still answers 201 — the sheet just stays where it is."
+          },
+          "response": [
+            {
+              "name": "Pay an instructor — Success",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/accountant/financials/instructors/4/payout",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "accountant",
+                    "financials",
+                    "instructors",
+                    "4",
+                    "payout"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"paid_usd\": 0,\n  \"paid_syp_new\": 4300000,\n  \"period_start_date\": \"2026-08-01\",\n  \"period_end_date\": \"2026-08-31\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Instructor payout recorded successfully.\",\n  \"data\": {\n    \"id\": 817,\n    \"type\": \"expense\",\n    \"category\": \"instructor_payout\",\n    \"title\": \"Instructor payout — Omar Nasser\",\n    \"description\": \"01 Aug 2026 – 31 Aug 2026\",\n    \"total_amount_syp_new\": 4300000.0,\n    \"payments_breakdown\": {\n      \"usd\": 0.0,\n      \"syp_new\": 4300000.0\n    },\n    \"rate_used\": 15000.0,\n    \"reversal_of_id\": null,\n    \"date\": \"2026-08-15\",\n    \"created_by\": \"Samer Homsi\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Instructor timesheet",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/instructors/4/timesheet?start_date=2026-08-01&end_date=2026-08-31",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "instructors",
+                "4",
+                "timesheet"
+              ],
+              "query": [
+                {
+                  "key": "start_date",
+                  "value": "2026-08-01"
+                },
+                {
+                  "key": "end_date",
+                  "value": "2026-08-31"
+                }
+              ]
+            },
+            "description": "Defaults to the current month. `hourly_rate_syp_new` is a STUB: teachers are priced per session, so no hourly figure can be derived yet."
+          },
+          "response": [
+            {
+              "name": "Instructor timesheet — Success",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/accountant/instructors/4/timesheet?start_date=2026-08-01&end_date=2026-08-31",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "accountant",
+                    "instructors",
+                    "4",
+                    "timesheet"
+                  ],
+                  "query": [
+                    {
+                      "key": "start_date",
+                      "value": "2026-08-01"
+                    },
+                    {
+                      "key": "end_date",
+                      "value": "2026-08-31"
+                    }
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Instructor timesheet retrieved successfully.\",\n  \"data\": {\n    \"teacher_id\": 4,\n    \"teacher_name\": \"Omar Nasser\",\n    \"period\": {\n      \"start_date\": \"2026-08-01\",\n      \"end_date\": \"2026-08-31\"\n    },\n    \"total_sessions\": 24,\n    \"session_price_syp_new\": 200000.0,\n    \"total_earned_syp_new\": 4800000.0,\n    \"total_paid_syp_new\": 4300000.0,\n    \"remaining_balance_syp_new\": 500000.0,\n    \"hourly_rate_syp_new\": 600000\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Request an advance",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/payroll/advances",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "payroll",
+                "advances"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"employee_id\": 6,\n  \"amount\": 500000,\n  \"reason\": \"Medical expenses\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Name EXACTLY ONE of employee_id / teacher_id — sending both is a 422. The recipient must be in YOUR branch. Requesting is paperwork only: no money leaves the drawer until the advance is approved."
+          },
+          "response": [
+            {
+              "name": "Request an advance — Success",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/accountant/payroll/advances",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "accountant",
+                    "payroll",
+                    "advances"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"employee_id\": 6,\n  \"amount\": 500000,\n  \"reason\": \"Medical expenses\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Payroll advance requested successfully.\",\n  \"data\": {\n    \"id\": 9,\n    \"branch_id\": 1,\n    \"employee_id\": 6,\n    \"teacher_id\": null,\n    \"recipient_name\": \"Lina Aziz\",\n    \"amount_syp_new\": 500000.0,\n    \"reason\": \"Medical expenses\",\n    \"status\": \"pending\",\n    \"requested_by\": 3,\n    \"actioned_by\": null,\n    \"actioned_at\": null,\n    \"date\": \"2026-08-15\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Approve or reject an advance",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/payroll/advances/9/action",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "payroll",
+                "advances",
+                "9",
+                "action"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"approve\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "`action` is `approve` or `reject`, nothing else. Approving is what writes the treasury voucher and takes the cash out of the drawer."
+          },
+          "response": [
+            {
+              "name": "Approve or reject an advance — Success",
+              "originalRequest": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/accountant/payroll/advances/9/action",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "accountant",
+                    "payroll",
+                    "advances",
+                    "9",
+                    "action"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"action\": \"approve\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Payroll advance actioned successfully.\",\n  \"data\": {\n    \"id\": 9,\n    \"branch_id\": 1,\n    \"employee_id\": 6,\n    \"teacher_id\": null,\n    \"recipient_name\": \"Lina Aziz\",\n    \"amount_syp_new\": 500000.0,\n    \"reason\": \"Medical expenses\",\n    \"status\": \"approved\",\n    \"requested_by\": 3,\n    \"actioned_by\": 3,\n    \"actioned_at\": \"2026-08-15 12:04:00\",\n    \"date\": \"2026-08-15\"\n  }\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Reports",
+      "description": "Branch summary, cross-branch comparison, and export.",
+      "item": [
+        {
+          "name": "Financial summary",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/reports/financial/summary?start_date=2026-08-01&end_date=2026-08-31",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "reports",
+                "financial",
+                "summary"
+              ],
+              "query": [
+                {
+                  "key": "start_date",
+                  "value": "2026-08-01"
+                },
+                {
+                  "key": "end_date",
+                  "value": "2026-08-31"
+                }
+              ]
+            },
+            "description": "YOUR branch only; defaults to the current month. total_pending_receivables_syp_new is deliberately NOT windowed — receivables are a stock, not a flow: what is owed right now."
+          },
+          "response": [
+            {
+              "name": "Financial summary — Success",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/accountant/reports/financial/summary?start_date=2026-08-01&end_date=2026-08-31",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "accountant",
+                    "reports",
+                    "financial",
+                    "summary"
+                  ],
+                  "query": [
+                    {
+                      "key": "start_date",
+                      "value": "2026-08-01"
+                    },
+                    {
+                      "key": "end_date",
+                      "value": "2026-08-31"
+                    }
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Financial summary retrieved successfully.\",\n  \"data\": {\n    \"period\": {\n      \"start_date\": \"2026-08-01\",\n      \"end_date\": \"2026-08-31\"\n    },\n    \"total_revenue_syp_new\": 88000000.0,\n    \"total_expenses_syp_new\": 31000000.0,\n    \"net_profit_syp_new\": 57000000.0,\n    \"total_pending_receivables_syp_new\": 12500000.0\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Branch comparison",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/reports/branches/comparison?start_date=2026-08-01&end_date=2026-08-31",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "reports",
+                "branches",
+                "comparison"
+              ],
+              "query": [
+                {
+                  "key": "start_date",
+                  "value": "2026-08-01"
+                },
+                {
+                  "key": "end_date",
+                  "value": "2026-08-31"
+                }
+              ]
+            },
+            "description": "The ONE cross-branch read in this API: every active branch, whichever one you belong to. Closed branches are excluded."
+          },
+          "response": [
+            {
+              "name": "Branch comparison — Success",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/accountant/reports/branches/comparison?start_date=2026-08-01&end_date=2026-08-31",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "accountant",
+                    "reports",
+                    "branches",
+                    "comparison"
+                  ],
+                  "query": [
+                    {
+                      "key": "start_date",
+                      "value": "2026-08-01"
+                    },
+                    {
+                      "key": "end_date",
+                      "value": "2026-08-31"
+                    }
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Branch comparison retrieved successfully.\",\n  \"data\": [\n    {\n      \"branch_id\": 1,\n      \"branch_name\": \"Damascus — Main\",\n      \"active_students_count\": 214,\n      \"total_collected_syp_new\": 88000000.0,\n      \"pending_receivables_syp_new\": 12500000.0,\n      \"closure_discrepancy_count\": 1\n    },\n    {\n      \"branch_id\": 2,\n      \"branch_name\": \"Aleppo\",\n      \"active_students_count\": 97,\n      \"total_collected_syp_new\": 41000000.0,\n      \"pending_receivables_syp_new\": 8100000.0,\n      \"closure_discrepancy_count\": 0\n    }\n  ]\n}"
+            }
+          ]
+        },
+        {
+          "name": "Export a report",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/reports/export",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "reports",
+                "export"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"report_type\": \"treasury\",\n  \"file_format\": \"excel\",\n  \"branch_id\": 1,\n  \"start_date\": \"2026-08-01\",\n  \"end_date\": \"2026-08-31\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "report_type: treasury | students | payroll | summary. file_format: excel | pdf. STUB: the URL is shaped correctly but no file is written yet — no export library is installed."
+          },
+          "response": [
+            {
+              "name": "Export a report — Success",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/accountant/reports/export",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "accountant",
+                    "reports",
+                    "export"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"report_type\": \"treasury\",\n  \"file_format\": \"excel\",\n  \"branch_id\": 1,\n  \"start_date\": \"2026-08-01\",\n  \"end_date\": \"2026-08-31\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Report export queued successfully.\",\n  \"data\": {\n    \"download_url\": \"/temp/downloads/treasury_2026-08-01_2026-08-31.xlsx\",\n    \"file_name\": \"treasury_2026-08-01_2026-08-31.xlsx\",\n    \"expires_at\": \"2026-08-15T13:30:00+00:00\"\n  }\n}"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost/api",
+      "type": "string"
+    },
+    {
+      "key": "token",
+      "value": "",
+      "type": "string"
+    }
+  ]
+}

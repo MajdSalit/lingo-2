@@ -1,0 +1,209 @@
+<?php
+
+namespace Tests\Feature\Accountant;
+
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Route;
+use Tests\TestCase;
+
+/**
+ * The harness for the Accountant API as a whole: does every route point at real
+ * code, does every binding survive the container, is the cancelled currency
+ * really gone, and is Secretary still byte-identical to main.
+ *
+ * No RefreshDatabase — none of these touch the database, and the suite shares a
+ * single MySQL `testing` schema.
+ */
+class AccountantRouteCoverageTest extends TestCase
+{
+    /**
+     * 32 routes. The brief predicted 32 before Task 11 existed and the number
+     * still holds: the mid-flight additions (student fines, the secretary
+     * commission, the configurable reservation block) landed on *existing*
+     * endpoints and in the schema, not as new URLs, and Task 11's two
+     * /accountant/users routes took the count from 30 to 32.
+     *
+     * If this fails, run `php artisan route:list --path=accountant`, and change
+     * the number only when the new routes are ones you meant to add.
+     */
+    public function test_the_accountant_route_surface_is_thirty_two_routes(): void
+    {
+        $uris = $this->accountantRoutes()
+            ->map(fn ($r) => implode('|', $r->methods()).' '.$r->uri())
+            ->sort()
+            ->values()
+            ->all();
+
+        $this->assertCount(32, $uris, "accountant route surface changed:\n".implode("\n", $uris));
+    }
+
+    /**
+     * A typo in a route's method name is a 500 that nobody sees until production.
+     */
+    public function test_every_route_resolves_its_controller_and_method(): void
+    {
+        $checked = 0;
+
+        foreach ($this->accountantRoutes() as $route) {
+            $action = $route->getActionName();
+
+            $this->assertStringContainsString('@', $action,
+                "route {$route->uri()} is not a controller action: {$action}");
+
+            [$class, $method] = explode('@', $action);
+
+            $this->assertTrue(class_exists($class), "missing controller: {$class}");
+            $this->assertTrue(method_exists($class, $method), "missing method: {$class}@{$method}");
+
+            $checked++;
+        }
+
+        $this->assertGreaterThan(0, $checked, 'no accountant routes were checked at all');
+    }
+
+    /**
+     * Resolving each binding is what catches a lowercase `use app\Interfaces\...`.
+     * PHP class names are case-insensitive but ::class yields the string as
+     * written, so the container key silently differs and the binding misses.
+     *
+     * The directory is enumerated rather than listed by hand, so an interface
+     * added later cannot quietly escape the check.
+     */
+    public function test_every_accountant_interface_resolves_through_its_logged_decorator(): void
+    {
+        $files = glob(app_path('Interfaces/Accountant/*.php'));
+
+        $this->assertNotEmpty($files, 'no interfaces found under app/Interfaces/Accountant');
+
+        foreach ($files as $file) {
+            $short = basename($file, '.php');                       // ExchangeRateServiceInterface
+            $interface = 'App\\Interfaces\\Accountant\\'.$short;
+            $service = preg_replace('/Interface$/', '', $short);    // ExchangeRateService
+
+            $this->assertTrue(interface_exists($interface),
+                "{$interface} does not exist under the capital-A App namespace");
+
+            $resolved = get_class(app($interface));
+
+            $this->assertSame(
+                "App\\Decorators\\Accountant\\{$service}\\Logged{$service}",
+                $resolved,
+                "{$interface} resolved to {$resolved} instead of its Logged decorator"
+            );
+        }
+    }
+
+    public function test_no_accountant_route_uri_mentions_the_cancelled_currency(): void
+    {
+        foreach ($this->accountantRoutes() as $route) {
+            $this->assertStringNotContainsStringIgnoringCase('syp_old', $route->uri());
+        }
+    }
+
+    /**
+     * The old SYP was cancelled before a line of this API was written, so it
+     * must not exist in shipped code, migrations, or the Postman collection.
+     * tests/ is excluded on purpose: the assertions there name it to forbid it,
+     * and so is docs/superpowers/, where the plan records *why* it was dropped.
+     */
+    public function test_the_cancelled_currency_appears_nowhere_in_shipped_code(): void
+    {
+        $needle = 'syp'.'_old';   // split so this file is not its own counter-example
+        $offenders = [];
+
+        $roots = [
+            app_path(),
+            base_path('routes'),
+            base_path('database'),
+            base_path('docs/postman'),
+        ];
+
+        foreach ($roots as $root) {
+            if (! is_dir($root)) {
+                continue;
+            }
+
+            $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root));
+
+            foreach ($files as $file) {
+                if (! $file->isFile() || ! in_array($file->getExtension(), ['php', 'json', 'md'], true)) {
+                    continue;
+                }
+
+                if (stripos((string) file_get_contents($file->getPathname()), $needle) !== false) {
+                    $offenders[] = str_replace(base_path().'/', '', $file->getPathname());
+                }
+            }
+        }
+
+        $this->assertSame([], $offenders,
+            'the cancelled currency survives in: '.implode(', ', $offenders));
+    }
+
+    /**
+     * Secretary belongs to a teammate. Not one byte of it may move — not even
+     * formatting — so this compares against main rather than against HEAD.
+     */
+    public function test_secretary_code_is_byte_identical_to_main(): void
+    {
+        $this->skipUnlessMainIsAvailable();
+
+        $changed = $this->git('diff main --name-only');
+
+        $touched = array_values(array_filter(
+            preg_split('/\R/', $changed, -1, PREG_SPLIT_NO_EMPTY) ?: [],
+            fn ($path) => stripos($path, 'secretary') !== false
+        ));
+
+        $this->assertSame([], $touched,
+            'Secretary files differ from main: '.implode(', ', $touched));
+    }
+
+    /**
+     * routes/api.php is the one shared file this API had to edit, so the
+     * Secretary block inside it gets its own line-level comparison.
+     */
+    public function test_the_secretary_lines_of_the_route_file_are_unchanged(): void
+    {
+        $this->skipUnlessMainIsAvailable();
+
+        $onMain = $this->secretaryLines($this->git('show main:routes/api.php'));
+        $onHead = $this->secretaryLines((string) file_get_contents(base_path('routes/api.php')));
+
+        $this->assertSame($onMain, $onHead,
+            'the Secretary lines in routes/api.php no longer match main');
+    }
+
+    /** @return Collection<int, \Illuminate\Routing\Route> */
+    private function accountantRoutes(): Collection
+    {
+        return collect(Route::getRoutes())
+            ->filter(fn ($r) => str_starts_with($r->uri(), 'api/accountant'))
+            ->values();
+    }
+
+    /** @return array<int, string> */
+    private function secretaryLines(string $contents): array
+    {
+        return array_values(array_filter(
+            preg_split('/\R/', $contents) ?: [],
+            fn ($line) => stripos($line, 'secretary') !== false
+        ));
+    }
+
+    private function git(string $args): string
+    {
+        return (string) shell_exec('git -C '.escapeshellarg(base_path()).' '.$args.' 2>/dev/null');
+    }
+
+    /**
+     * CI checks out a single branch, so `main` is not always a local ref there.
+     * Skipping beats a red build for a reason that has nothing to do with the code.
+     */
+    private function skipUnlessMainIsAvailable(): void
+    {
+        if (trim($this->git('rev-parse --verify main')) === '') {
+            $this->markTestSkipped('no local `main` ref to compare against');
+        }
+    }
+}
