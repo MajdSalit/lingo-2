@@ -130,6 +130,9 @@ class TreasuryService implements TreasuryServiceInterface
                 'description' => $data['description'] ?? '',
                 'source_type' => $data['source_type'] ?? null,
                 'source_id' => $data['source_id'] ?? null,
+                // Set only by a caller writing the second leg of one tender; every
+                // other voucher stands alone and leaves it null.
+                'tender_parent_id' => $data['tender_parent_id'] ?? null,
             ]);
 
             $treasury->balance += $type === TreasuryLogType::INCOME->value

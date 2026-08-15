@@ -278,6 +278,47 @@ class StudentFinanceEndpointsTest extends TestCase
             ->assertJsonPath('data.remaining_balance_syp_new', 2250000);
     }
 
+    /**
+     * The 201 body still describes the fee voucher alone — that shape is a contract the
+     * frontend is built against — but it now names the other leg, and the printed
+     * receipt totals the money that actually crossed the counter.
+     */
+    public function test_a_split_payment_names_its_other_voucher_and_prints_the_whole_tender(): void
+    {
+        $this->postJson("/api/accountant/financials/students/{$this->student->id}/adjustments", [
+            'type' => 'fine', 'amount_syp_new' => 375000, 'reason' => 'Late book return',
+        ])->assertStatus(201);
+
+        $payment = $this->postJson("/api/accountant/financials/students/{$this->student->id}/payments", [
+            'paid_syp_new' => 500000,
+        ])
+            ->assertStatus(201)
+            // Unchanged fields, to the value: this voucher is the fee half.
+            ->assertJsonPath('data.total_amount_syp_new', 125000)
+            ->assertJsonPath('data.category', 'course_fees')
+            ->assertJsonCount(1, 'data.related_voucher_ids');
+
+        $feeId = $payment->json('data.id');
+        $fineId = $payment->json('data.related_voucher_ids.0');
+
+        $this->assertIsInt($fineId);
+        $this->assertNotSame($feeId, $fineId);
+
+        // Printed from either leg, the receipt says 500,000.
+        foreach ([$feeId, $fineId] as $id) {
+            $this->getJson("/api/accountant/financials/receipts/{$id}/print")
+                ->assertOk()
+                ->assertJsonPath('data.receipt_number', $id)
+                ->assertJsonPath('data.tender.total_amount_syp_new', 500000)
+                ->assertJsonPath('data.tender.voucher_ids', [$feeId, $fineId])
+                ->assertJsonCount(2, 'data.tender.lines');
+        }
+
+        // The fee leg still reports its own 125,000 under the old key.
+        $this->getJson("/api/accountant/financials/receipts/{$feeId}/print")
+            ->assertJsonPath('data.total_amount_syp_new', 125000);
+    }
+
     public function test_a_receipt_prints_the_rate_that_was_applied(): void
     {
         $paymentId = $this->postJson("/api/accountant/financials/students/{$this->student->id}/payments", [
@@ -295,6 +336,10 @@ class StudentFinanceEndpointsTest extends TestCase
             ->assertJsonStructure(['data' => [
                 'student_name', 'student_code', 'course_title', 'branch_name',
                 'cashier_name', 'qr_code_data', 'receipt_url',
-            ]]);
+                'tender' => ['voucher_ids', 'total_amount_syp_new', 'lines'],
+            ]])
+            // A single-voucher payment is a tender of one, so the block is always there.
+            ->assertJsonPath('data.tender.total_amount_syp_new', 4500000)
+            ->assertJsonCount(1, 'data.tender.lines');
     }
 }

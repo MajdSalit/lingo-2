@@ -299,21 +299,10 @@ class StudentFinanceService implements StudentFinanceServiceInterface
             // Never a zero-amount voucher: only the side that actually holds cash is
             // written. A fine-free payment therefore still produces exactly one log,
             // exactly as before this task.
-            if ($fineUsd > 0 || $fineSyp > 0) {
-                $fineLog = $this->treasuryService->record($branchId, $employeeId, [
-                    'transaction_type' => TreasuryLogType::INCOME->value,
-                    'category' => TreasuryCategory::FINES->value,
-                    'title' => 'Fine payment',
-                    'description' => $data['description'] ?? "Fine payment for enrolment #{$enrolment->id}",
-                    'paid_usd' => $fineUsd,
-                    'paid_syp_new' => $fineSyp,
-                    'source_type' => 'student_course',
-                    'source_id' => $enrolment->id,
-                    'student_id' => $studentId,
-                    'banknotes' => $serialsOnFee ? [] : $banknotes,
-                ]);
-            }
-
+            //
+            // The FEE voucher is written first so that it is the parent of the pair: it
+            // is the one this method returns, so a caller holding the returned voucher
+            // holds the head of the tender and can reach the other leg from it.
             if ($feeUsd > 0 || $feeSyp > 0) {
                 $feeLog = $this->treasuryService->record($branchId, $employeeId, [
                     'transaction_type' => TreasuryLogType::INCOME->value,
@@ -326,6 +315,24 @@ class StudentFinanceService implements StudentFinanceServiceInterface
                     'source_id' => $enrolment->id,
                     'student_id' => $studentId,
                     'banknotes' => $serialsOnFee ? $banknotes : [],
+                ]);
+            }
+
+            if ($fineUsd > 0 || $fineSyp > 0) {
+                $fineLog = $this->treasuryService->record($branchId, $employeeId, [
+                    'transaction_type' => TreasuryLogType::INCOME->value,
+                    'category' => TreasuryCategory::FINES->value,
+                    'title' => 'Fine payment',
+                    'description' => $data['description'] ?? "Fine payment for enrolment #{$enrolment->id}",
+                    'paid_usd' => $fineUsd,
+                    'paid_syp_new' => $fineSyp,
+                    'source_type' => 'student_course',
+                    'source_id' => $enrolment->id,
+                    'student_id' => $studentId,
+                    'banknotes' => $serialsOnFee ? [] : $banknotes,
+                    // The link that makes the pair recoverable afterwards. Null when the
+                    // tender had no fee half, so a fine-only payment stands alone.
+                    'tender_parent_id' => $feeLog?->id,
                 ]);
             }
 
@@ -391,10 +398,14 @@ class StudentFinanceService implements StudentFinanceServiceInterface
 
             // One tender, two vouchers, one return type. The fee voucher wins when there
             // is one, so a fine-free payment behaves exactly as it did before this task
-            // and a pure fine payment returns its own voucher. A SPLIT tender's response
-            // therefore describes only the fee half — the contract for
-            // POST .../payments is single-voucher, and widening it is a contract change,
-            // not a bug fix. Both logs are on the statement.
+            // and a pure fine payment returns its own voucher.
+            //
+            // The returned voucher still describes only its own half, because the shape
+            // of this response is a contract a frontend is already built against. What
+            // was added instead is a way OUT of it: the fine leg carries
+            // tender_parent_id, so StudentPaymentResource can list the other voucher in
+            // related_voucher_ids and receipt() can total the whole tender. Both logs
+            // are on the statement, as before.
             return $feeLog ?? $fineLog;
         });
     }
@@ -638,6 +649,11 @@ class StudentFinanceService implements StudentFinanceServiceInterface
         $student = $enrolment->student->user;
         $cashier = $log->executedBy?->user;
 
+        // Every voucher of the tender this one belongs to, whichever leg was asked for.
+        // A single-voucher payment yields a group of one, so the block below is present
+        // and meaningful on every receipt rather than only on split ones.
+        $legs = $log->tenderGroup();
+
         return [
             'receipt_number' => $log->id,
             'date' => $log->created_at?->toIso8601String(),
@@ -653,7 +669,26 @@ class StudentFinanceService implements StudentFinanceServiceInterface
                 'exchange_rate_used' => (float) $log->rate_used,
             ],
             'paid_amount_usd' => (float) $log->paid_usd,
+            // This voucher's own amount, unchanged. For a split tender it is one half of
+            // what the student handed over — `tender` below is the whole of it.
             'total_amount_syp_new' => (float) $log->amount,
+            // What actually crossed the counter. A payment settling a fine and the
+            // course fee writes a voucher per part, and a receipt printed from either
+            // part alone told the student they had paid half of what they had paid.
+            'tender' => [
+                'voucher_ids' => $legs->map(fn (MainTreasuryLog $leg) => (int) $leg->id)->all(),
+                'total_amount_syp_new' => round((float) $legs->sum(fn (MainTreasuryLog $leg) => (float) $leg->amount), 2),
+                'paid_amount_usd' => round((float) $legs->sum(fn (MainTreasuryLog $leg) => (float) $leg->paid_usd), 2),
+                'paid_amount_syp_new' => round((float) $legs->sum(fn (MainTreasuryLog $leg) => (float) $leg->paid_syp_new), 2),
+                'lines' => $legs->map(fn (MainTreasuryLog $leg) => [
+                    'voucher_id' => (int) $leg->id,
+                    'category' => $leg->category,
+                    'description' => $leg->description,
+                    'amount_syp_new' => (float) $leg->amount,
+                    'paid_usd' => (float) $leg->paid_usd,
+                    'paid_syp_new' => (float) $leg->paid_syp_new,
+                ])->all(),
+            ],
             // Fines are no longer inside total_price, so they are added back explicitly;
             // a receipt that ignored them would understate what the student still owes.
             'remaining_balance_syp_new' => ((float) $enrolment->total_price - (float) $enrolment->paid)
@@ -661,6 +696,9 @@ class StudentFinanceService implements StudentFinanceServiceInterface
                     ->whereColumn('paid_amount', '<', 'amount')
                     ->get()
                     ->sum(fn (StudentFine $fine) => $fine->outstanding),
+            // Deliberately still this voucher's own amount and not the tender's: the
+            // string is an existing part of the contract and whatever reads the code back
+            // matches it against the voucher it names.
             'qr_code_data' => implode('|', [
                 $log->id, $enrolment->student->student_code, (float) $log->amount,
             ]),

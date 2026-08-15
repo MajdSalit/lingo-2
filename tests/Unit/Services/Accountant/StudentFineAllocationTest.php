@@ -320,6 +320,92 @@ class StudentFineAllocationTest extends TestCase
         $this->assertSame('paid', $this->service()->dues([], 15)->items()[0]->payment_status);
     }
 
+    /**
+     * A split tender's response describes the fee half only, and its receipt used to as
+     * well: a student handing over 500,000 against a 375,000 fine was told, on the
+     * document they were handed, that they had paid 125,000.
+     */
+    public function test_a_split_tender_names_its_other_voucher_and_the_receipt_totals_both(): void
+    {
+        $this->levy();
+
+        $feeLog = $this->service()->recordPayment($this->student->id, $this->branch->id, $this->employee->id,
+            ['paid_syp_new' => 500000, 'paid_usd' => 0]);
+
+        $fineLog = MainTreasuryLog::withoutGlobalScope('branch')
+            ->where('category', TreasuryCategory::FINES->value)->where('amount', '>', 0)->firstOrFail();
+
+        // Unchanged: the returned voucher is still the fee half, worth its own 125,000.
+        $this->assertSame(125000.0, (float) $feeLog->amount);
+        // The fee voucher is the PARENT, so the one the caller is handed heads the pair.
+        $this->assertSame((int) $feeLog->id, (int) $fineLog->tender_parent_id);
+        $this->assertSame([(int) $fineLog->id], $feeLog->relatedTenderIds());
+        $this->assertSame([(int) $feeLog->id], $fineLog->relatedTenderIds());
+
+        // Either leg may be presented at the counter, and both print the same tender.
+        foreach ([$feeLog->id, $fineLog->id] as $id) {
+            $receipt = $this->service()->receipt($id);
+
+            $this->assertSame([(int) $feeLog->id, (int) $fineLog->id], $receipt['tender']['voucher_ids']);
+            $this->assertSame(500000.0, $receipt['tender']['total_amount_syp_new']);
+            $this->assertSame(500000.0, $receipt['tender']['paid_amount_syp_new']);
+            $this->assertSame(0.0, $receipt['tender']['paid_amount_usd']);
+            $this->assertSame([125000.0, 375000.0], array_column($receipt['tender']['lines'], 'amount_syp_new'));
+            $this->assertSame(
+                [TreasuryCategory::COURSE_FEES->value, TreasuryCategory::FINES->value],
+                array_column($receipt['tender']['lines'], 'category')
+            );
+        }
+
+        // Every pre-existing field keeps its old meaning: each leg still reports itself.
+        $this->assertSame(125000.0, $this->service()->receipt($feeLog->id)['total_amount_syp_new']);
+        $this->assertSame(375000.0, $this->service()->receipt($fineLog->id)['total_amount_syp_new']);
+    }
+
+    public function test_a_fine_free_payment_is_a_tender_of_one(): void
+    {
+        $log = $this->service()->recordPayment($this->student->id, $this->branch->id, $this->employee->id,
+            ['paid_syp_new' => 500000, 'paid_usd' => 0]);
+
+        $this->assertSame([], $log->relatedTenderIds());
+
+        $receipt = $this->service()->receipt($log->id);
+
+        $this->assertSame([(int) $log->id], $receipt['tender']['voucher_ids']);
+        $this->assertSame(500000.0, $receipt['tender']['total_amount_syp_new']);
+        $this->assertSame(500000.0, $receipt['total_amount_syp_new']);
+        $this->assertCount(1, $receipt['tender']['lines']);
+    }
+
+    /**
+     * THE reason the pairing is a stored column. Both tenders below share source_type,
+     * source_id, branch, treasury, employee and the same second of created_at, so any
+     * rule reading those alone puts all four vouchers on both receipts.
+     */
+    public function test_a_second_tender_does_not_join_the_first_ones_receipt(): void
+    {
+        $this->levy(100000, 'First');
+        $first = $this->service()->recordPayment($this->student->id, $this->branch->id, $this->employee->id,
+            ['paid_syp_new' => 200000, 'paid_usd' => 0]);
+
+        $this->levy(50000, 'Second');
+        $second = $this->service()->recordPayment($this->student->id, $this->branch->id, $this->employee->id,
+            ['paid_syp_new' => 150000, 'paid_usd' => 0]);
+
+        $this->assertSame(4, MainTreasuryLog::withoutGlobalScope('branch')->where('amount', '>', 0)->count());
+
+        $firstReceipt = $this->service()->receipt($first->id);
+        $secondReceipt = $this->service()->receipt($second->id);
+
+        $this->assertCount(2, $firstReceipt['tender']['lines']);
+        $this->assertCount(2, $secondReceipt['tender']['lines']);
+        $this->assertSame(200000.0, $firstReceipt['tender']['total_amount_syp_new']);
+        $this->assertSame(150000.0, $secondReceipt['tender']['total_amount_syp_new']);
+        $this->assertSame([], array_intersect(
+            $firstReceipt['tender']['voucher_ids'], $secondReceipt['tender']['voucher_ids']
+        ));
+    }
+
     public function test_the_statement_lists_the_levy_once_and_the_collection_once(): void
     {
         $this->levy();

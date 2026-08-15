@@ -36,6 +36,18 @@ return new class extends Migration
             // database rather than by a service check a concurrent request could race.
             $table->unsignedBigInteger('reversal_of_id')->nullable()->unique();
             $table->foreign('reversal_of_id')->references('id')->on('main_treasury_logs')->nullOnDelete();
+
+            // The other half of a split tender. When one payment settles both a fine and
+            // the course fee it writes two vouchers; this points the second at the first
+            // so a receipt can show the whole amount that actually crossed the counter.
+            //
+            // Nothing else can tell one tender's legs from the next one's: both legs
+            // share branch_id, treasury_id, employee_id, source_type, source_id and very
+            // nearly created_at, and so does every other payment that enrolment ever
+            // makes. Not unique — a parent may acquire a second leg if a later task
+            // splits a tender three ways.
+            $table->unsignedBigInteger('tender_parent_id')->nullable();
+            $table->foreign('tender_parent_id')->references('id')->on('main_treasury_logs')->nullOnDelete();
             $table->timestamps();
         });
 
