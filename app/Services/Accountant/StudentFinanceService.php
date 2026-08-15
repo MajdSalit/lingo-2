@@ -830,7 +830,7 @@ class StudentFinanceService implements StudentFinanceServiceInterface
      * A gate reading total_price - paid therefore waves in a student whose only debt is a
      * fine, and hands over a certificate with fines still outstanding.
      */
-    private function outstandingFor(StudentCourse $enrolment): float
+    private function outstandingForEnrolment(StudentCourse $enrolment): float
     {
         // StudentFine carries BelongsToBranch and SoftDeletes, so this is already the
         // accountant's branch and a withdrawn fine is not a receivable.
@@ -840,6 +840,42 @@ class StudentFinanceService implements StudentFinanceServiceInterface
             ->sum(fn (StudentFine $fine) => $fine->outstanding);
 
         return ((float) $enrolment->total_price - (float) $enrolment->paid) + $finesOutstanding;
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * The published form of the helper above, taking a student rather than an enrolment.
+     *
+     * Phase 2's deliverable claim gate (spec §2.9) needs this number from outside this
+     * service, and the whole point of §2.9 is that it must not compute it for itself: the
+     * only other definition of student debt anyone reaches for is `total_price - paid`,
+     * which drops fines entirely. So the arithmetic stays here, in the one class that
+     * owns what a student owes, and the gate asks.
+     *
+     * Summed over EVERY live enrolment, not just the newest. dues(), statement() and the
+     * certificate gate all speak about one enrolment because that is the row they are
+     * editing; a gate is different. A student part-way through their second course while
+     * still owing on their first would return 0 from the latest row alone and walk out
+     * with the goods — the same shape of hole as Phase 1's `total_price - paid`, which
+     * returned 0 for a student who owed only a fine.
+     *
+     * activeEnrolment() still runs first, so a student with no live enrolment at this
+     * branch is refused rather than told they owe nothing: `students` carries no
+     * branch_id, so that refusal is the only thing scoping a claim to your own students.
+     * Withdrawn enrolments are excluded — settling up is a matter for the withdrawal, not
+     * for the counter.
+     */
+    #[Override]
+    public function outstandingFor(int $studentId): float
+    {
+        // Throws for a student who is not this branch's to serve. The return is discarded:
+        // it is the refusal that matters, not the row.
+        $this->activeEnrolment($studentId);
+
+        return (float) StudentCourse::where('student_id', $studentId)
+            ->whereNull('withdrawn_at')
+            ->sum(DB::raw(self::REMAINING_SQL));
     }
 
     #[Override]
@@ -860,7 +896,7 @@ class StudentFinanceService implements StudentFinanceServiceInterface
             ]);
         }
 
-        $remaining = $this->outstandingFor($enrolment);
+        $remaining = $this->outstandingForEnrolment($enrolment);
 
         // Blacklisting is checked FIRST and reported on its own. A blacklisted student who
         // also owes money must be turned away for the reason that actually stands,
@@ -949,7 +985,7 @@ class StudentFinanceService implements StudentFinanceServiceInterface
             // Fines included, via outstandingFor(): the certificate is the last piece of
             // leverage the branch holds, and total_price - paid alone would hand it over
             // to a student whose fee is settled but whose fines are not.
-            if ($this->outstandingFor($enrolment) > 0) {
+            if ($this->outstandingForEnrolment($enrolment) > 0) {
                 throw ValidationException::withMessages([
                     'status' => 'A certificate cannot be handed over while a balance is outstanding.',
                 ]);

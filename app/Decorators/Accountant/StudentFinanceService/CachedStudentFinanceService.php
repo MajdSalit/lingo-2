@@ -111,6 +111,23 @@ class CachedStudentFinanceService implements StudentFinanceServiceInterface
             fn () => $this->innerService->statement($studentId));
     }
 
+    /**
+     * Deliberately NOT cached, and the only read here that isn't.
+     *
+     * This is a gate, not a report: it decides whether physical stock leaves the branch
+     * with a student. student_finance_version is bumped by every write that moves a
+     * balance, so a cached entry would usually be right — but "usually" is the wrong
+     * standard for the one number standing between a debtor and a certificate. The
+     * failure mode is silent and one-directional: a student pays somewhere the bump does
+     * not reach and is refused (annoying), or a fine is levied by a path that forgets to
+     * bump and they walk out with the goods (the Phase 1 bug §2.9 exists to prevent).
+     * It is one indexed read on a row the caller is about to write next to anyway.
+     */
+    public function outstandingFor(int $studentId): float
+    {
+        return $this->innerService->outstandingFor($studentId);
+    }
+
     public function receipt(int $treasuryLogId): array
     {
         $version = Cache::get('student_finance_version', 1);

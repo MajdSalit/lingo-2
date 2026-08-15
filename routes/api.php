@@ -215,6 +215,11 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/inventory/reconciliation/apply', [InventoryController::class, 'applyReconciliation']);
         Route::get('/inventory/reconciliation', [InventoryController::class, 'reconciliation']);
 
+        // Handing an item to a student. Fenced to the caller's own branch AND to the
+        // student's arrears, which the service asks StudentFinanceService for rather
+        // than deriving (spec §2.9).
+        Route::post('/students/{id}/deliverables/claim', [InventoryController::class, 'claimDeliverable']);
+
         // Shipments. The board is cross-branch like the stock reads; the ladder is
         // fenced by branch inside the service — the source dispatches, the target
         // receives, either may cancel (spec §2.2).

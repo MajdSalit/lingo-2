@@ -5,12 +5,14 @@ namespace App\Http\Controllers\Api\Accountant;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Accountant\ActionSupplyRequestRequest;
 use App\Http\Requests\Accountant\ApplyReconciliationRequest;
+use App\Http\Requests\Accountant\ClaimDeliverableRequest;
 use App\Http\Requests\Accountant\StoreInventoryAdjustmentRequest;
 use App\Http\Requests\Accountant\StoreSupplyRequestRequest;
 use App\Http\Requests\Accountant\UpdateSupplyRequestRequest;
 use App\Http\Resources\Accountant\InventoryAdjustmentResource;
 use App\Http\Resources\Accountant\InventoryDiscrepancyResource;
 use App\Http\Resources\Accountant\InventoryItemStockResource;
+use App\Http\Resources\Accountant\StudentDeliverableResource;
 use App\Http\Resources\Accountant\SupplyRequestResource;
 use App\Interfaces\Accountant\InventoryServiceInterface;
 use Illuminate\Http\JsonResponse;
@@ -19,8 +21,8 @@ use Illuminate\Support\Collection;
 
 /**
  * Stock reads for the warehouse and for a branch (endpoints 1-2 of the inventory folder)
- * and the supply-request workflow (endpoints 3-6). The adjustment, reconciliation and
- * claim methods land here in Tasks 6 and 7.
+ * and the supply-request workflow (endpoints 3-6), the hand-written adjustment and the
+ * reconciliation pair (endpoints 10-12), and the student claim (endpoint 13).
  *
  * The branch rules of spec §2.2 are NOT checked here: which branch may edit, cancel or
  * action a request depends on the row, and a controller in this codebase does not touch
@@ -194,6 +196,23 @@ class InventoryController extends Controller
                 : 'Physical count recorded successfully.',
             'data' => ['adjusted_items_count' => $adjusted],
         ], 200);
+    }
+
+    public function claimDeliverable(ClaimDeliverableRequest $request, int $id): JsonResponse
+    {
+        if (! $branchId = $this->branchId($request)) {
+            return $this->noBranchResponse();
+        }
+
+        return response()->json([
+            'status' => true,
+            'message' => 'Item handed over to the student successfully.',
+            'data' => new StudentDeliverableResource($this->inventoryService->claimDeliverable(
+                $id, $request->validated(), $branchId, $request->user()->employee->id
+            )),
+            // 201 like every other Accountant POST that creates a row — and this one
+            // creates two: the handover and the ledger entry behind it.
+        ], 201);
     }
 
     /** The resource is built by the caller so no model type reaches this controller. */

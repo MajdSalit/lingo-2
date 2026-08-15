@@ -8,6 +8,7 @@ use App\Enums\ShipmentTransferType;
 use App\Enums\SupplyRequestStatus;
 use App\Exceptions\Accountant\AccountantApiException;
 use App\Interfaces\Accountant\InventoryServiceInterface;
+use App\Interfaces\Accountant\StudentFinanceServiceInterface;
 use App\Models\Branch;
 use App\Models\InventoryAdjustment;
 use App\Models\InventoryItem;
@@ -16,23 +17,24 @@ use App\Models\InventoryStock;
 use App\Models\InventorySupplyRequest;
 use App\Models\Shipment;
 use App\Models\ShipmentItem;
+use App\Models\Student;
 use App\Models\StudentDeliverable;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Override;
-use RuntimeException;
 
 /**
  * The stock reads, the supply-request workflow, adjustments, reconciliation and student
  * claims. Shipments live in ShipmentService; the two share InventoryMovementService,
  * which is the only thing in the codebase allowed to write inventory_stocks.quantity.
  *
- * Task 3 implemented the two read endpoints and Task 4 the supply-request workflow.
- * The rest of the interface is declared and throws until its own task fills it in — see
- * the interface for why the signatures are fixed this early.
+ * The whole interface is implemented as of Task 7: the two reads, the four supply-request
+ * routes, the adjustment and reconciliation pair, and the student claim. The signatures
+ * were frozen in Task 3 — see the interface for why.
  */
 class InventoryService implements InventoryServiceInterface
 {
@@ -59,8 +61,27 @@ class InventoryService implements InventoryServiceInterface
         InventoryAdjustmentType::CORRECTION,
     ];
 
+    /**
+     * The contract's 403 body on the claim endpoint, verbatim: "the student is blocked
+     * because of financial arrears". One of the three Arabic strings the CDC pins.
+     */
+    private const ARREARS_MESSAGE = 'الطالب محظور بسبب متأخرات مالية';
+
+    /**
+     * How long a loan runs when the body does not say.
+     *
+     * NOT from the contract — no Phase 2 Postman collection is in the repo, and nothing
+     * in the schema or the config carries a loan period. A returnable item has to get a
+     * due date from somewhere: `due_back_at` is what turns a claim into a loan anyone can
+     * chase, and leaving it null on a returnable item would make every loan open-ended
+     * while still counting under activeLoansCount. Thirty days is a placeholder the body
+     * can override with `dueBackAt`; recorded as an open item.
+     */
+    private const DEFAULT_LOAN_DAYS = 30;
+
     public function __construct(
         private readonly InventoryMovementService $movements,
+        private readonly StudentFinanceServiceInterface $studentFinance,
     ) {}
 
     /**
@@ -481,10 +502,135 @@ class InventoryService implements InventoryServiceInterface
     #[Override]
     public function claimDeliverable(int $studentId, array $data, int $branchId, int $employeeId): StudentDeliverable
     {
-        throw new RuntimeException('Not implemented until Task 7.');
+        // 1. Branch (spec §2.2). Handing out another branch's stock takes units off a
+        //    shelf nobody at that location agreed to empty, and the claim row would name
+        //    them as the ones who did it.
+        if ((int) ($data['branchId'] ?? 0) !== $branchId) {
+            throw AccountantApiException::forbidden(
+                'Unauthorized. You may only hand out stock at your own branch.'
+            );
+        }
+
+        // 2. The student. `students` has no branch_id and no BelongsToBranch, so this is
+        //    institute-wide on purpose — the branch question is the arrears gate's, which
+        //    reads through student_course and therefore only sees this branch.
+        $student = Student::findOrFail($studentId);
+
+        // 3. THE GATE (spec §2.9). Asked of StudentFinanceService, never re-derived here.
+        //    `total_price - paid` is the tempting version and it is wrong: since fines
+        //    became their own receivable, that expression is the COURSE FEE alone, and
+        //    Phase 1 shipped it — a student whose fee was settled and whose fine was not
+        //    walked up and collected a certificate. outstandingFor() is the one entry
+        //    point to REMAINING_SQL, which counts both.
+        //
+        //    Before the item is resolved, so a blocked student is told they are blocked
+        //    rather than that their item id was mistyped.
+        if ($this->studentFinance->outstandingFor((int) $student->id) > 0) {
+            throw AccountantApiException::forbidden(self::ARREARS_MESSAGE);
+        }
+
+        $item = InventoryItem::resolve($data['itemId'] ?? '');
+        $quantity = max(1, (int) ($data['quantity'] ?? 1));
+
+        // 4. The movement and the handover are one fact. Written apart, a failure between
+        //    them leaves either stock off the shelf with no record of who took it, or a
+        //    claim row asserting a handover the shelf never paid for. A MISSING wrapper
+        //    would pass every test — RefreshDatabase already holds a transaction, so the
+        //    guard inside apply() is inert under test — so this is written from the call
+        //    site, not from a red test.
+        $deliverable = DB::transaction(function () use ($student, $item, $quantity, $branchId, $employeeId, $data) {
+            // Negative: a claim takes units out. apply() takes the stock row under lock
+            // and refuses to go past zero, so two accountants cannot both hand over the
+            // last copy — the second one's whole transaction rolls back, this row
+            // included.
+            $adjustment = $this->movements->apply(
+                (int) $item->id,
+                $branchId,
+                -$quantity,
+                InventoryAdjustmentType::STUDENT_CLAIM,
+                $employeeId,
+                [
+                    'student_id' => (int) $student->id,
+                    'reason' => 'Claimed by student #'.$student->id
+                        .($item->is_returnable ? ' (on loan)' : ''),
+                ],
+            );
+
+            $deliverable = StudentDeliverable::create([
+                'student_id' => $student->id,
+                'inventory_item_id' => $item->id,
+                'branch_id' => $branchId,
+                'quantity' => $quantity,
+                // Coalesced: inventory_items.unit_price_usd is NULLABLE — two of the ten
+                // seeded items have no price — while this column is NOT NULL. Frozen
+                // here so a later catalogue edit cannot restate what was handed over,
+                // the same reason shipment_items freezes unit_cost_usd.
+                'unit_price_usd' => (float) ($item->unit_price_usd ?? 0),
+                'claimed_at' => now(),
+                // Only when the item comes back (spec §2.8). A certificate has no due
+                // date, and stamping one would put it in activeLoansCount's company as a
+                // loan that can never be returned.
+                'due_back_at' => $item->is_returnable
+                    ? $this->dueBackAt($data['dueBackAt'] ?? null)
+                    : null,
+                'delivered_by' => $employeeId,
+                // The ledger row this handover caused, so the movement and the reason for
+                // it are navigable in both directions.
+                'inventory_adjustment_id' => $adjustment->id,
+            ]);
+
+            // Set, not re-queried: the resource reads remaining_stock off the adjustment,
+            // and re-reading inventory_stocks would report a quantity a later movement had
+            // already changed rather than the result of this call.
+            return $deliverable->setRelation('adjustment', $adjustment);
+        });
+
+        // withTrashed() so handing over the last copies of a retired catalogue entry still
+        // names what was handed over.
+        return $deliverable->load([
+            'item' => fn ($query) => $query->withTrashed(),
+            'student.user',
+        ]);
     }
 
     // ---- internals ---------------------------------------------------------------------
+
+    /**
+     * When a loan is due back: what the body asked for, or the default period.
+     *
+     * Only ever reached for a returnable item (spec §2.8). A date in the past is refused
+     * rather than stored — a loan that was already overdue when it was handed out is a
+     * typo, and it would sit at the top of every overdue report from the moment it was
+     * created.
+     */
+    private function dueBackAt(?string $requested): Carbon
+    {
+        if ($requested === null || trim($requested) === '') {
+            return now()->addDays(self::DEFAULT_LOAN_DAYS);
+        }
+
+        // The FormRequest has already established this parses; the service is also called
+        // directly, so it is parsed defensively here too.
+        try {
+            $due = Carbon::parse($requested);
+        } catch (\Exception) {
+            throw ValidationException::withMessages([
+                'dueBackAt' => 'The due-back date could not be read.',
+            ]);
+        }
+
+        // copy(), because Illuminate\Support\Carbon is MUTABLE: endOfDay() on the instance
+        // itself would silently store 23:59:59 for a caller who sent a time.
+        // endOfDay() rather than comparing against now(): a date-only value parses to
+        // midnight, so "due back today" would otherwise read as already overdue.
+        if ($due->copy()->endOfDay()->isPast()) {
+            throw ValidationException::withMessages([
+                'dueBackAt' => 'A loan cannot be due back in the past.',
+            ]);
+        }
+
+        return $due;
+    }
 
     /**
      * The request row an operation may act on, with all three refusals in the order that

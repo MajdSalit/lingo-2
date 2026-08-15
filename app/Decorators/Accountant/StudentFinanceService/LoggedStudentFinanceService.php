@@ -89,6 +89,17 @@ class LoggedStudentFinanceService implements StudentFinanceServiceInterface
         return $this->innerService->statement($studentId);
     }
 
+    /**
+     * Unlogged, like the other reads. The one caller is the deliverable claim gate, and
+     * the event worth a line there is the REFUSAL, which InventoryService raises with the
+     * student and the item in hand — logging the balance here as well would put a money
+     * figure in the log for every claim that goes through fine.
+     */
+    public function outstandingFor(int $studentId): float
+    {
+        return $this->innerService->outstandingFor($studentId);
+    }
+
     public function receipt(int $treasuryLogId): array
     {
         return $this->innerService->receipt($treasuryLogId);

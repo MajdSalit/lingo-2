@@ -282,6 +282,13 @@ class AppServiceProvider extends ServiceProvider
         // with the Logged(Cached(Base)) pipeline every other Accountant service uses, and
         // removes InventoryServiceInterface from AccountantRouteCoverageTest's
         // NOT_YET_DECORATED list at the same time.
+        //
+        // Autowired, so its two constructor dependencies need nothing here:
+        // InventoryMovementService is a concrete class, and StudentFinanceServiceInterface
+        // — which Task 7's claim gate asks for the student's arrears (spec §2.9) — is
+        // bound above. Note that resolving it here therefore reaches the FULL
+        // Logged(Cached(StudentFinanceService)) pipeline, which is deliberate: the gate
+        // must see whatever the rest of the API sees.
         $this->app->bind(InventoryServiceInterface::class, InventoryService::class);
 
         // TEMPORARY — Task 5 of the inventory phase, for exactly the same reason as the
