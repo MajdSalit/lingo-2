@@ -81,10 +81,15 @@ class CachedStudentFinanceService implements StudentFinanceServiceInterface
 
     public function adjust(int $studentId, int $branchId, int $employeeId, array $data): MainTreasuryLog
     {
-        // A fine moves student_course.total_price, so every cached dues page and every
-        // cached statement is now wrong. The bump stays immediate for the same reason it
-        // does on recordPayment(): the base service opens and closes its own transaction,
-        // so by the time this line runs the write has committed.
+        // A fine does NOT move student_course.total_price — since Task 6b it is its own
+        // receivable on student_fines, which was the entire point of the change. The
+        // bump is still required, for a different reason: dues() and statement() both
+        // read student_fines alongside the enrolment, so every cached dues page and
+        // every cached statement is wrong the moment a fine is levied.
+        //
+        // It stays immediate for the same reason it does on recordPayment(): the base
+        // service opens and closes its own transaction, so by the time this line runs
+        // the write has committed.
         $result = $this->innerService->adjust($studentId, $branchId, $employeeId, $data);
         $this->bump();
 
