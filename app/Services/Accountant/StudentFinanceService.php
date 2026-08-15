@@ -962,6 +962,14 @@ class StudentFinanceService implements StudentFinanceServiceInterface
         // where the request is, these say when it got there, and updated_at alone loses
         // the payment date at the next state change. Stamped once only, so re-confirming
         // a payment cannot move the date the money was taken.
+        //
+        // TO-DO: this stamp is the ONLY record that a certificate was paid for. No
+        // main_treasury_logs row is written here and no fee is charged anywhere else in
+        // this API, so `status = paid` plus paid_at assert that money moved with nothing
+        // behind them: the drawer never sees the cash, the daily figures never count it,
+        // and the student's statement never shows it. Known and accepted for now — the
+        // certificate fee has no price column to charge and no owner decision on where it
+        // should land. Route the payment through TreasuryService::record() when it does.
         if ($status === CertificateRequestStatus::PAID->value && $request->paid_at === null) {
             $request->paid_at = now();
         }

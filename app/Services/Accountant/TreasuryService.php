@@ -246,17 +246,31 @@ class TreasuryService implements TreasuryServiceInterface
      * which is right for all of them: nothing on the student's side was moved when they
      * were written either.
      *
-     * KNOWN EXCEPTION — the fine LEVY, the one case where that reasoning does not hold.
-     * adjust() writes a zero-cash INCOME voucher against the enrolment AND creates the
-     * student_fines row that IS the receivable. Reversing that voucher returns early at
-     * the `$amount <= 0` guard below, so the drawer entry is reversed and THE FINE
-     * SURVIVES: the accountant sees the levy reversed and the student still owes it.
-     * Nothing else cancels it either — no path in this API deletes a StudentFine row,
-     * soft-deleted though the model is.
+     * KNOWN EXCEPTIONS — THREE vouchers whose counterparty side WAS moved when they were
+     * written, so for these the premise above is false and reversing leaves the two sides
+     * disagreeing. All three are described here, not fixed: whether a reversal should
+     * unwind them is an owner decision that has not been made, exactly like the
+     * commission below, and changing any of them silently would misstate money.
      *
-     * That is described here, not fixed. Whether reversing a levy should cancel the fine
-     * is a policy question for the repo owner, exactly like the commission below, and
-     * changing it silently would quietly write off receivables.
+     * 1. The fine LEVY. adjust() writes a zero-cash INCOME voucher against the enrolment
+     *    AND creates the student_fines row that IS the receivable. Reversing that voucher
+     *    returns early at the `$amount <= 0` guard below, so the drawer entry is reversed
+     *    and THE FINE SURVIVES: the accountant sees the levy reversed and the student
+     *    still owes it. Nothing else cancels it either — no path in this API deletes a
+     *    StudentFine row, soft-deleted though the model is.
+     *
+     * 2. The instructor PAYOUT. AccountantPayrollService::payout() writes an EXPENSE
+     *    voucher under source_type `teachers` and flips every approved TeacherPayroll row
+     *    in the window to `paid`. Reversing it refunds the drawer and returns at the
+     *    source_type guard below, so the payroll rows still read `paid` — and
+     *    submitForApproval() picks up `draft` only, so a row left `paid` against money
+     *    that came back can never re-enter the approval ladder.
+     *
+     * 3. The payroll ADVANCE approval. AccountantPayrollService::actionAdvance() writes an
+     *    EXPENSE voucher under source_type `payroll_advances` and sets the advance to
+     *    `approved`. Reversing it refunds the drawer and leaves the advance `approved`,
+     *    and actionAdvance()'s own guard then refuses to re-action anything that is not
+     *    `pending` — the advance ends up approved, unpaid and unactionable.
      *
      * Runs inside reverse()'s transaction and takes the same lockForUpdate() on the
      * enrolment and then its fines that recordPayment() takes — same rows, and

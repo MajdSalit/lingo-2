@@ -272,6 +272,16 @@ class AccountantPayrollService implements AccountantPayrollServiceInterface
         // full earnings as still owed and invited a second payment.
         $months = $this->periodMonths($startDate, $endDate);
 
+        // TO-DO: this sums what the SHEET says is owed for the months it marked paid, not
+        // the payout vouchers actually written. payout() flips an approved row to `paid`
+        // for every month the window touches whatever the amount handed over, so a PARTIAL
+        // payout against an approved row reports the full net_salary as paid and
+        // understates what is still owed — the remaining balance below reads zero on a
+        // teacher who is still owed most of the month. The known counterpart is the same
+        // defect from the other side: a payout with no payroll row at all never reduces
+        // the balance, because there is no row for it to mark. Both go when this sums
+        // main_treasury_logs under source_type `teachers` instead; that table is the
+        // record of what actually left the drawer.
         $paid = $months === [] ? 0.0 : (float) $this->wherePeriodMonths(
             TeacherPayroll::where('teacher_id', $teacherId)->where('status', 'paid'),
             $months

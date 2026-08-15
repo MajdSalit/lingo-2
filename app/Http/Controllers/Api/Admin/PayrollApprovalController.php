@@ -18,6 +18,14 @@ class PayrollApprovalController extends Controller
         }
 
         // 2. Execute business logic via Service
+        // DEAD, AND FATAL IF REVIVED: approvePayroll() exists on neither
+        // PayrollApprovalServiceInterface nor PayrollApprovalService, so this line is a
+        // BadMethodCallException the moment it runs. Nothing runs it today — the only
+        // payroll-approval route in routes/api.php is commented out, and it names
+        // approveMonth() on this controller, which does not exist either, so approve() is
+        // unreachable from anywhere. Whoever revives that route has to implement
+        // approvePayroll() first; approveMonth() is the method the service really has, and
+        // it takes an 'M-Y' month string, not a (domain, id) pair.
         $success = $this->approvalService->approvePayroll($domain, $id);
 
         if (! $success) {
