@@ -536,6 +536,12 @@ class StudentFinanceService implements StudentFinanceServiceInterface
             ->orderBy('id')
             ->get();
 
+        // Which fines the loop below has already listed. A fine's treasury_log_id is
+        // NULLABLE by design, so keying the rows off it alone left such a fine invisible
+        // in `transactions` while $finesCharged still counted it in the header — the rows
+        // and the totals disagreed. Anything left over is listed after the loop.
+        $emittedFineIds = [];
+
         foreach ($logs as $log) {
             $paid = (float) $log->amount;
 
@@ -553,6 +559,7 @@ class StudentFinanceService implements StudentFinanceServiceInterface
                 }
 
                 $balance -= (float) $fine->amount;
+                $emittedFineIds[] = $fine->id;
 
                 $rows[] = [
                     'id' => $log->id,
@@ -566,16 +573,44 @@ class StudentFinanceService implements StudentFinanceServiceInterface
                 continue;
             }
 
-            $balance += $paid;
+            // Direction, not just the source. An `expense` voucher pointing at this
+            // enrolment is money going back OUT over the counter — a reversal — so it
+            // DEBITS the student's account exactly as the original credited it. Reading
+            // source_type/source_id alone and never transaction_type made a reversal
+            // shrink the debt: the student was handed their money back AND forgiven it,
+            // and the header contradicted its own rows.
+            $type = $log->transaction_type instanceof TreasuryLogType
+                ? $log->transaction_type->value
+                : $log->transaction_type;
+
+            $signed = $type === TreasuryLogType::EXPENSE->value ? -$paid : $paid;
+
+            $balance += $signed;
 
             $rows[] = [
                 'id' => $log->id,
                 'date' => $log->created_at?->toDateString(),
                 'type' => $log->reversal_of_id ? 'reversal' : 'payment',
                 'description' => $log->description,
-                'amount_syp_new' => $paid,
+                'amount_syp_new' => $signed,
                 'balance_syp_new' => $balance,
                 'receipt_number' => $log->id,
+            ];
+        }
+
+        // The fines the loop could not reach through a voucher: a null treasury_log_id,
+        // or a levy voucher written outside this enrolment's source_id. They are charges
+        // the header already counts, so they are charges the rows must show.
+        foreach ($fines->whereNotIn('id', $emittedFineIds)->sortBy('id') as $fine) {
+            $balance -= (float) $fine->amount;
+
+            $rows[] = [
+                'id' => null,
+                'date' => $fine->created_at?->toDateString(),
+                'type' => 'fine',
+                'description' => $fine->reason,
+                'amount_syp_new' => -(float) $fine->amount,
+                'balance_syp_new' => $balance,
             ];
         }
 

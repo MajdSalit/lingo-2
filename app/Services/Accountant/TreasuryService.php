@@ -8,6 +8,8 @@ use App\Interfaces\Accountant\ExchangeRateServiceInterface;
 use App\Interfaces\Accountant\TreasuryServiceInterface;
 use App\Models\MainTreasury;
 use App\Models\MainTreasuryLog;
+use App\Models\StudentCourse;
+use App\Models\StudentFine;
 use App\Models\TreasuryClosure;
 use App\Models\UsdBanknoteSerial;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -168,6 +170,21 @@ class TreasuryService implements TreasuryServiceInterface
                 ->lockForUpdate()
                 ->findOrFail($original->treasury_id);
 
+            // Give the student back what the payment credited them, inside this same
+            // transaction and under the same row locks recordPayment() takes. Restoring
+            // only the drawer left the receivable and the cash permanently divergent: the
+            // notes were handed back over the counter while student_course.paid still
+            // said the student had paid them.
+            $shortfall = $this->reverseStudentCredit($original);
+
+            // Appended rather than substituted, and only when the column can hold it:
+            // main_treasury_logs.description is a plain string, and reversal_reason is
+            // validated to 1000 characters, so a long reason plus a note would fail the
+            // insert and roll back a legitimate reversal.
+            $description = $shortfall !== null && mb_strlen($reason.$shortfall) <= 255
+                ? $reason.$shortfall
+                : $reason;
+
             $reversal = MainTreasuryLog::create([
                 'branch_id' => $original->branch_id,
                 'treasury_id' => $original->treasury_id,
@@ -179,7 +196,7 @@ class TreasuryService implements TreasuryServiceInterface
                 'rate_used' => $original->rate_used,
                 'category' => $original->category,
                 'title' => 'Reversal of #'.$original->id,
-                'description' => $reason,
+                'description' => $description,
                 'source_type' => $original->source_type,
                 'source_id' => $original->source_id,
                 'reversal_of_id' => $original->id,
@@ -192,6 +209,123 @@ class TreasuryService implements TreasuryServiceInterface
 
             return $reversal;
         });
+    }
+
+    /**
+     * Undo the student-side effect of the voucher being reversed.
+     *
+     * Only the two vouchers recordPayment() writes are undone — an INCOME voucher
+     * against `student_course` carrying COURSE_FEES or FINES. Every other voucher (a
+     * different source_type, a null source_id, an expense, a free-text category a
+     * cashier typed, or the zero-cash fine LEVY) reverses exactly as it did before this
+     * change, because nothing on the student's side was moved when it was written.
+     *
+     * Runs inside reverse()'s transaction and takes the same lockForUpdate() on the
+     * enrolment and its fines that recordPayment() takes, so a reversal cannot interleave
+     * with a concurrent payment for the same student and lose one of the two writes.
+     *
+     * DELIBERATELY does NOT reverse the collection commission written to
+     * employee_ledgers: whether a cashier keeps commission on money later handed back is
+     * a policy question for the repo owner, not a defect to be fixed silently.
+     *
+     * Returns a human-readable note when the ledger could not absorb the whole reversal
+     * — the caller appends it to the reversal's description rather than driving a
+     * balance negative.
+     */
+    private function reverseStudentCredit(MainTreasuryLog $original): ?string
+    {
+        $type = $original->transaction_type instanceof TreasuryLogType
+            ? $original->transaction_type->value
+            : $original->transaction_type;
+
+        if ($original->source_type !== 'student_course'
+            || $original->source_id === null
+            || $type !== TreasuryLogType::INCOME->value) {
+            return null;
+        }
+
+        $amount = round((float) $original->amount, 2);
+
+        // A fine levy is an INCOME voucher against the enrolment carrying no cash. It
+        // credited nothing, so there is nothing to take back.
+        if ($amount <= 0) {
+            return null;
+        }
+
+        $category = $original->category;
+
+        if ($category !== TreasuryCategory::COURSE_FEES->value && $category !== TreasuryCategory::FINES->value) {
+            return null;
+        }
+
+        // withoutGlobalScope('branch') because reverse() is also reachable outside a
+        // request context, where the scope has no employee to read a branch from and
+        // would find nothing. The voucher itself was already fetched under the scope, so
+        // the branch check has been made; the enrolment is the one that voucher names.
+        $enrolment = StudentCourse::withoutGlobalScope('branch')
+            ->where('id', $original->source_id)
+            ->lockForUpdate()
+            ->first();
+
+        if ($enrolment === null) {
+            return null;
+        }
+
+        if ($category === TreasuryCategory::FINES->value) {
+            return $this->reverseFineCredit((int) $enrolment->id, $amount);
+        }
+
+        $paid = round((float) $enrolment->paid, 2);
+        $enrolment->paid = round(max(0, $paid - $amount), 2);
+        $enrolment->save();
+
+        // Clamped at zero rather than driven negative: a negative `paid` would read as a
+        // credit balance everywhere it is summed.
+        return $amount > $paid
+            ? ' [note: only '.$paid.' of '.$amount.' could be taken back off the enrolment]'
+            : null;
+    }
+
+    /**
+     * Un-allocate reversed fine cash, newest fine first.
+     *
+     * recordPayment() allocates oldest-first and fills each fine before moving on, so
+     * unwinding from the newest end is the exact inverse of the most recent payment.
+     * There is no per-voucher allocation record to consult — allocation is a running
+     * total on student_fines.paid_amount — so this is the closest correct inverse
+     * available.
+     */
+    private function reverseFineCredit(int $enrolmentId, float $amount): ?string
+    {
+        $fines = StudentFine::withoutGlobalScope('branch')
+            ->where('student_course_id', $enrolmentId)
+            ->where('paid_amount', '>', 0)
+            ->orderByDesc('id')
+            ->lockForUpdate()
+            ->get();
+
+        $left = $amount;
+
+        foreach ($fines as $fine) {
+            if ($left <= 0) {
+                break;
+            }
+
+            $take = round(min($left, (float) $fine->paid_amount), 2);
+
+            if ($take <= 0) {
+                continue;
+            }
+
+            $fine->paid_amount = round((float) $fine->paid_amount - $take, 2);
+            $fine->save();
+
+            $left = round($left - $take, 2);
+        }
+
+        return $left > 0
+            ? ' [note: '.$left.' of '.$amount.' had no settled fine left to take it back from]'
+            : null;
     }
 
     #[Override]

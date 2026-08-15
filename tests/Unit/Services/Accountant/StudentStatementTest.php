@@ -9,6 +9,7 @@ use App\Models\ExchangeRate;
 use App\Models\MainTreasury;
 use App\Models\Student;
 use App\Models\StudentCourse;
+use App\Models\StudentFine;
 use App\Services\Accountant\ExchangeRateService;
 use App\Services\Accountant\StudentFinanceService;
 use App\Services\Accountant\TreasuryService;
@@ -80,6 +81,37 @@ class StudentStatementTest extends TestCase
 
         $this->assertSame(7125000.0, $statement['total_fee_syp_new']);
         $this->assertSame(7125000.0, $statement['remaining_balance_syp_new']);
+    }
+
+    /**
+     * student_fines.treasury_log_id is NULLABLE by design. statement() keyed its fine
+     * rows off that column but summed EVERY fine into the header, so such a fine was
+     * invisible in `transactions` while the totals counted it — the closing balance of
+     * the rows and remaining_balance_syp_new disagreed by the whole fine.
+     */
+    public function test_a_fine_with_no_levy_voucher_is_listed_as_well_as_counted(): void
+    {
+        $enrolment = StudentCourse::withoutGlobalScopes()->firstOrFail();
+
+        StudentFine::withoutGlobalScope('branch')->create([
+            'branch_id' => $this->branch->id,
+            'student_course_id' => $enrolment->id,
+            'treasury_log_id' => null,
+            'amount' => 375000, 'paid_amount' => 0,
+            'reason' => 'Levied before the voucher existed',
+            'issued_by' => $this->employee->id,
+        ]);
+
+        $statement = $this->service()->statement($this->student->id);
+        $rows = $statement['transactions'];
+
+        $this->assertSame(['initial_fee', 'fine'], array_column($rows, 'type'));
+        $this->assertSame(-375000.0, $rows[1]['amount_syp_new']);
+
+        // Rows and totals agree: the closing balance is the remaining balance.
+        $this->assertSame(-7125000.0, $rows[1]['balance_syp_new']);
+        $this->assertSame(7125000.0, $statement['remaining_balance_syp_new']);
+        $this->assertSame(7125000.0, $statement['total_fee_syp_new']);
     }
 
     public function test_the_receipt_carries_the_rate_that_was_actually_applied(): void

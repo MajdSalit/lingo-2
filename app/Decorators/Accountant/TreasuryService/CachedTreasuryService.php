@@ -13,8 +13,13 @@ class CachedTreasuryService implements TreasuryServiceInterface
 {
     public function __construct(private TreasuryServiceInterface $innerService) {}
 
-    private function bump(): void
+    /**
+     * @param  string  ...$keys  version counters to orphan; defaults to the treasury's own.
+     */
+    private function bump(string ...$keys): void
     {
+        $keys = $keys === [] ? ['treasury_version'] : $keys;
+
         // Deferred to the OUTERMOST commit. Callers such as recordPayment() wrap
         // record() in their own DB::transaction, and bumping inside it would publish a
         // new version key while the write is still uncommitted — a concurrent reader
@@ -22,12 +27,14 @@ class CachedTreasuryService implements TreasuryServiceInterface
         // serve it for the full hour. afterCommit() also drops the bump on rollback,
         // and runs the callback immediately when no transaction is open, so the simple
         // case is unchanged.
-        DB::afterCommit(function () {
-            // increment() on a missing key lands on 1, which equals the read default
-            // below — so the first write would silently fail to invalidate. add()
-            // first, with the TTL, guarantees the counter moves off the default.
-            Cache::add('treasury_version', 1, 3600);
-            Cache::increment('treasury_version');
+        DB::afterCommit(function () use ($keys) {
+            foreach ($keys as $key) {
+                // increment() on a missing key lands on 1, which equals the read default
+                // below — so the first write would silently fail to invalidate. add()
+                // first, with the TTL, guarantees the counter moves off the default.
+                Cache::add($key, 1, 3600);
+                Cache::increment($key);
+            }
         });
     }
 
@@ -62,7 +69,12 @@ class CachedTreasuryService implements TreasuryServiceInterface
     public function reverse(int $logId, int $employeeId, string $reason): MainTreasuryLog
     {
         $result = $this->innerService->reverse($logId, $employeeId, $reason);
-        $this->bump();
+
+        // Both counters. A reversal of a student payment moves student_course.paid and
+        // student_fines.paid_amount, which dues(), statement() and receipt() all read —
+        // bumping only the treasury's counter left the Accountant's student screens
+        // serving pre-reversal figures for the full hour.
+        $this->bump('treasury_version', 'student_finance_version');
 
         return $result;
     }
