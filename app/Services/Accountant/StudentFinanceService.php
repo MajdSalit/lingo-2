@@ -528,6 +528,43 @@ class StudentFinanceService implements StudentFinanceServiceInterface
         }
 
         return DB::transaction(function () use ($enrolment, $branchId, $employeeId, $data, $amount, $studentId) {
+            // ---- CANONICAL LOCK ORDER: enrolment -> fines -> treasury --------------
+            // The fines row goes FIRST and the treasury voucher second, because that is
+            // the order recordPayment() takes: it locks the enrolment, then takes
+            // `SELECT ... FROM student_fines WHERE student_course_id = ? ... FOR UPDATE`,
+            // and only then reaches main_treasuries inside record().
+            //
+            // This USED TO RUN THE OTHER WAY ROUND — record() first, then the insert. Since
+            // record() opens a NESTED transaction, which is a savepoint and not a second
+            // transaction, the main_treasuries X lock it takes was held until THIS outer
+            // transaction committed, straddling the insert below. A concurrent payment for
+            // the same student then held the fines range this insert needed while waiting
+            // on the treasury row this one held. Confirmed against the running MySQL, not
+            // reasoned about: the insert sat until ERROR 1205 "Lock wait timeout exceeded".
+            // Worse than it looks on two counts — the server is REPEATABLE-READ, so the
+            // payment's FOR UPDATE is a next-key GAP lock, and the probe blocked against a
+            // student_course_id with NO FINES AT ALL. The window was every payment for that
+            // student, not only students who already had fines. DO NOT reorder these two.
+            //
+            // The receivable itself. total_price is NOT touched: it means the course fee
+            // and nothing else, so that the fine part of a later payment stays
+            // identifiable — which is what makes fine income reportable and the
+            // collection commission computable at all.
+            //
+            // treasury_log_id is null for the few statements between here and the stamp
+            // below. That is not an intermediate-state hazard: it is invisible outside
+            // this transaction, and statement() already renders a fine with a null
+            // treasury_log_id through its unreached-fines loop.
+            $fine = StudentFine::create([
+                'branch_id' => $branchId,
+                'student_course_id' => $enrolment->id,
+                'treasury_log_id' => null,
+                'amount' => $amount,
+                'paid_amount' => 0,
+                'reason' => $data['reason'],
+                'issued_by' => $employeeId,
+            ]);
+
             // A fine raises what the student owes; it is not cash in the drawer, so the
             // voucher carries both legs at zero and exists as the audit record of the
             // levy, not as income.
@@ -543,19 +580,8 @@ class StudentFinanceService implements StudentFinanceServiceInterface
                 'student_id' => $studentId,
             ]);
 
-            // The receivable itself. total_price is NOT touched: it means the course fee
-            // and nothing else, so that the fine part of a later payment stays
-            // identifiable — which is what makes fine income reportable and the
-            // collection commission computable at all.
-            StudentFine::create([
-                'branch_id' => $branchId,
-                'student_course_id' => $enrolment->id,
-                'treasury_log_id' => $log->id,
-                'amount' => $amount,
-                'paid_amount' => 0,
-                'reason' => $data['reason'],
-                'issued_by' => $employeeId,
-            ]);
+            $fine->treasury_log_id = $log->id;
+            $fine->save();
 
             return $log;
         });

@@ -487,4 +487,70 @@ class StudentFineAllocationTest extends TestCase
         $this->assertSame(7125000.0, $statement['total_fee_syp_new']);
         $this->assertSame(500000.0, $statement['total_paid_syp_new']);
     }
+
+    /**
+     * A lock-ORDER regression guard, the twin of the one in PaymentReversalTest.
+     *
+     * The canonical order across this role is enrolment -> fines -> treasury, and
+     * recordPayment() is the reference implementation: it locks student_course, then
+     * takes `SELECT ... FROM student_fines WHERE student_course_id = ? ... FOR UPDATE`,
+     * and only then reaches main_treasuries inside record().
+     *
+     * adjust() used to run the other way round — record() first, so the treasury row was
+     * X-locked and held to the OUTER commit (record() opens a nested transaction, which
+     * is a savepoint, not a second transaction), and the student_fines INSERT happened
+     * underneath it. Confirmed against the running MySQL rather than reasoned about:
+     * session A holding recordPayment()'s FOR UPDATE range blocked session B's adjust()
+     * insert to ERROR 1205 "Lock wait timeout exceeded". The server is REPEATABLE-READ,
+     * so that range lock is a next-key GAP lock and the probe blocked even for a
+     * student_course_id with no fines at all — the window is every payment for that
+     * student, not only students who already have fines.
+     *
+     * WHAT THIS PROVES: adjust() touches student_fines BEFORE main_treasuries, so the
+     * two paths acquire in the same order and cannot form a cycle. WHAT IT DOES NOT
+     * PROVE: that no deadlock occurs — a real one needs two concurrent connections and
+     * this suite is single-process. The assertion guards the one invariant that
+     * prevents it.
+     *
+     * Matches inserts as well as selects, because on the fines side the lock is taken by
+     * the INSERT and `from student_fines` never appears at all.
+     */
+    public function test_a_fine_levy_takes_its_locks_in_the_same_order_a_payment_does(): void
+    {
+        $tables = ['student_course', 'student_fines', 'main_treasuries'];
+        $touched = [];
+
+        DB::listen(function ($query) use (&$touched, $tables) {
+            foreach ($tables as $table) {
+                // First touch only: the lock is taken on the first statement against the
+                // table and held to commit, so later statements say nothing about order.
+                if (! isset($touched[$table])
+                    && preg_match('/\b(from|into|update)\s+[`"]'.$table.'[`"]/i', $query->sql)) {
+                    $touched[$table] = $query->sql;
+                }
+            }
+        });
+
+        $this->levy();
+
+        $this->assertSame($tables, array_keys($touched),
+            'adjust() must take its row locks in the canonical order (enrolment -> fines '
+            .'-> treasury), or it deadlocks against recordPayment() for the same student.');
+    }
+
+    /**
+     * The mechanics the fix relies on: the fine is written first with a null
+     * treasury_log_id and stamped once the levy voucher exists, so the finished row is
+     * indistinguishable from the one the old treasury-first order produced.
+     */
+    public function test_the_levy_still_ends_up_pointing_at_its_voucher(): void
+    {
+        $this->levy();
+
+        $fine = StudentFine::withoutGlobalScope('branch')->firstOrFail();
+        $log = MainTreasuryLog::withoutGlobalScope('branch')->latest('id')->firstOrFail();
+
+        $this->assertSame((int) $log->id, (int) $fine->treasury_log_id);
+        $this->assertSame($this->enrolment->id, (int) $log->source_id);
+    }
 }
