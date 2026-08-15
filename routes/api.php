@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\Accountant\FinancialReportController;
 use App\Http\Controllers\Api\Accountant\InventoryController;
 // Aliased: App\Http\Controllers\Api\Admin\PayrollController already owns the bare name below.
 use App\Http\Controllers\Api\Accountant\PayrollController as AccountantPayrollController;
+use App\Http\Controllers\Api\Accountant\ShipmentController;
 use App\Http\Controllers\Api\Accountant\StudentFinanceController;
 use App\Http\Controllers\Api\Accountant\TreasuryController;
 use App\Http\Controllers\Api\Accountant\UserController as AccountantUserController;
@@ -205,6 +206,13 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::put('/inventory/requests/{id}/action', [InventoryController::class, 'actionRequest']);
         Route::put('/inventory/requests/{id}', [InventoryController::class, 'updateRequest']);
         Route::delete('/inventory/requests/{id}', [InventoryController::class, 'cancelRequest']);
+
+        // Shipments. The board is cross-branch like the stock reads; the ladder is
+        // fenced by branch inside the service — the source dispatches, the target
+        // receives, either may cancel (spec §2.2).
+        Route::get('/shipments', [ShipmentController::class, 'index']);
+        Route::post('/shipments', [ShipmentController::class, 'store']);
+        Route::put('/shipments/{id}/status', [ShipmentController::class, 'updateStatus']);
     });
 
 });

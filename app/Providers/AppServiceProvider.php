@@ -46,6 +46,7 @@ use App\Interfaces\Accountant\AccountantPayrollServiceInterface;
 use App\Interfaces\Accountant\ExchangeRateServiceInterface;
 use App\Interfaces\Accountant\FinancialReportServiceInterface;
 use App\Interfaces\Accountant\InventoryServiceInterface;
+use App\Interfaces\Accountant\ShipmentServiceInterface;
 use App\Interfaces\Accountant\StudentFinanceServiceInterface;
 use App\Interfaces\Accountant\TreasuryServiceInterface;
 use App\Interfaces\Admin\CourseServiceInterface;
@@ -77,6 +78,7 @@ use App\Services\Accountant\AccountantPayrollService;
 use App\Services\Accountant\ExchangeRateService;
 use App\Services\Accountant\FinancialReportService;
 use App\Services\Accountant\InventoryService;
+use App\Services\Accountant\ShipmentService;
 use App\Services\Accountant\StudentFinanceService;
 use App\Services\Accountant\TreasuryService;
 use App\Services\Admin\CourseService;
@@ -281,6 +283,14 @@ class AppServiceProvider extends ServiceProvider
         // removes InventoryServiceInterface from AccountantRouteCoverageTest's
         // NOT_YET_DECORATED list at the same time.
         $this->app->bind(InventoryServiceInterface::class, InventoryService::class);
+
+        // TEMPORARY — Task 5 of the inventory phase, for exactly the same reason as the
+        // line above. Task 8 REPLACES this with Logged(Cached(Base)) and removes
+        // ShipmentServiceInterface from AccountantRouteCoverageTest's NOT_YET_DECORATED
+        // list at the same time. ShipmentService's own dependencies need no binding:
+        // InventoryMovementService is a concrete class Laravel autowires, and
+        // TreasuryServiceInterface is already bound above.
+        $this->app->bind(ShipmentServiceInterface::class, ShipmentService::class);
     }
 
     public function boot(): void

@@ -35,6 +35,18 @@ class AccountantApiException extends HttpException
         return new self(409, $message);
     }
 
+    /**
+     * The request itself is the problem: it asks for something that is not a legal move
+     * at all, whatever the row's state. The shipment ladder (spec §4.2) pins 400 for a
+     * backwards transition rather than the 409 the supply-request guards use — a
+     * shipment cannot walk back down the ladder from ANY state, so there is no state the
+     * caller could wait for and retry from, which is what 409 would imply.
+     */
+    public static function badRequest(string $message): self
+    {
+        return new self(400, $message);
+    }
+
     public function render(Request $request): JsonResponse
     {
         return response()->json([

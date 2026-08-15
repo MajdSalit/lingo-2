@@ -416,9 +416,21 @@ zero-quantity main item is counted under `lowStockAlerts` while its own row read
 
 ### 4.2 The shipment status ladder
 
-`pending → in_transit → delivered`. Any backwards move answers **400** with the contract's
-message. `cancelled` is reachable from `pending` and `in_transit` only; `delivered` is
-terminal.
+`pending → in_transit → delivered`. `cancelled` is reachable from `pending` and
+`in_transit` only; `delivered` is terminal.
+
+Anything not on that ladder answers **400**, in two flavours, because one message cannot
+tell the truth about both:
+
+- **backwards** (`delivered → in_transit`, `in_transit → pending`) gets the contract's
+  string verbatim, `لا يمكن التراجع إلى حالة شحن سابقة` — "you cannot go *back*".
+- **off-ladder** — skipping a rung (`pending → delivered`) or leaving a terminal state —
+  gets its own string. The contract does not illustrate these, and telling a caller who
+  tried to skip forwards that they "cannot go back" is simply false.
+
+Skipping is refused rather than tolerated for a substantive reason: `pending → delivered`
+would put units on the target's shelf that were never taken off the source's, which is the
+one way this subsystem can invent stock out of nothing.
 
 Side effects, all inside one `DB::transaction`:
 

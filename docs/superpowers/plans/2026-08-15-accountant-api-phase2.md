@@ -20,8 +20,13 @@ These are not suggestions. Each one is a bug Phase 1 actually shipped.
    `Table 'password_reset_tokens' already exists`.
 4. **CI runs SQLite.** No MySQL-only SQL, ever. `lockForUpdate()` is a silent no-op there,
    so a deadlock or race bug is invisible to CI — reason about lock order by hand.
-5. **Lock order is `stock → shipment → treasury`**, and `inventory_stocks` rows are locked
-   in **ascending id**. Inverting it is how Phase 1 produced two real deadlocks.
+5. **Lock order is `stock → shipment → treasury`.** Within stock, the order is ascending
+   `inventory_item_id` then `branch_id` — **not** ascending `inventory_stocks.id`, which an
+   earlier draft of this line said and which is not implementable (a first-ever movement at
+   a branch has no stock row, so no stock id). That order lives in exactly one function,
+   `InventoryMovementService::applyMany()`; **no caller may sort for itself**. Inverting it
+   is how Phase 1 produced two real deadlocks, one confirmed with a live
+   `ERROR 1205 lock wait timeout`.
 6. **Never `whereBetween` a datetime against dates.** Use
    `>= $start->startOfDay()` / `<= $end->endOfDay()`. Phase 1 lost the closing day four
    times.

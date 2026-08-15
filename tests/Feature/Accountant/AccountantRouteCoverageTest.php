@@ -23,17 +23,18 @@ class AccountantRouteCoverageTest extends TestCase
      *
      * @var array<int, string>
      */
-    private const NOT_YET_DECORATED = ['InventoryServiceInterface'];
+    private const NOT_YET_DECORATED = ['InventoryServiceInterface', 'ShipmentServiceInterface'];
 
     /**
-     * 38 routes. Phase 1 finished at 32; the inventory phase adds its 13 endpoints one
-     * task at a time — Task 3's two stock reads, then Task 4's four supply-request
-     * routes. Task 10 takes this to 45 once the whole folder has landed.
+     * 41 routes. Phase 1 finished at 32; the inventory phase adds its 13 endpoints one
+     * task at a time — Task 3's two stock reads, Task 4's four supply-request routes,
+     * then Task 5's three shipment routes. Task 10 takes this to 45 once the whole
+     * folder has landed.
      *
      * If this fails, run `php artisan route:list --path=accountant`, and change
      * the number only when the new routes are ones you meant to add.
      */
-    public function test_the_accountant_route_surface_is_thirty_eight_routes(): void
+    public function test_the_accountant_route_surface_is_forty_one_routes(): void
     {
         $uris = $this->accountantRoutes()
             ->map(fn ($r) => implode('|', $r->methods()).' '.$r->uri())
@@ -41,7 +42,7 @@ class AccountantRouteCoverageTest extends TestCase
             ->values()
             ->all();
 
-        $this->assertCount(38, $uris, "accountant route surface changed:\n".implode("\n", $uris));
+        $this->assertCount(41, $uris, "accountant route surface changed:\n".implode("\n", $uris));
     }
 
     /**
@@ -92,8 +93,9 @@ class AccountantRouteCoverageTest extends TestCase
 
             $resolved = get_class(app($interface));
 
-            // The inventory phase lands its services before its decorators: Task 3 binds
-            // InventoryService plainly so its controller can resolve, and Task 8 wraps it.
+            // The inventory phase lands its services before its decorators: Tasks 3 and 5
+            // bind InventoryService and ShipmentService plainly so their controllers can
+            // resolve, and Task 8 wraps both.
             // Until then the interface is still checked — against its base service — so a
             // broken binding cannot hide behind the exemption.
             if (in_array($short, self::NOT_YET_DECORATED, true)) {

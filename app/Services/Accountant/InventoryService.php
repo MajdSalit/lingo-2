@@ -35,11 +35,15 @@ use RuntimeException;
 class InventoryService implements InventoryServiceInterface
 {
     /**
-     * The contract's 409 body, verbatim: "the operation cannot be carried out because the
-     * request is no longer pending". One string for all three guarded operations — edit,
-     * cancel and action are refused for exactly the same reason.
+     * The contract's 409 body, verbatim from the `خطأ - الطلب معتمد مسبقاً` example on
+     * `PUT /inventory/requests/:id`: "the request cannot be edited after it is approved".
+     *
+     * One string for all three guarded operations — edit, cancel and action are refused
+     * for exactly the same reason, and the contract only illustrates the edit case. The
+     * project convention is that the Postman example is authoritative even where it reads
+     * narrower than the code path it covers.
      */
-    private const NOT_PENDING_MESSAGE = 'لا يمكن تنفيذ العملية لأن الطلب لم يعد قيد الانتظار.';
+    private const NOT_PENDING_MESSAGE = 'لا يمكن تعديل الطلب بعد اعتماده';
 
     /**
      * {@inheritDoc}
@@ -372,37 +376,6 @@ class InventoryService implements InventoryServiceInterface
     }
 
     /**
-     * The catalogue row an `itemId` parameter names — an integer primary key or the human
-     * SKU held in `code` (spec §2.6), because the frontend was written against a mock
-     * whose ids are strings like 'MN-BK-101'.
-     *
-     * Shared with the adjustment and claim paths of Tasks 6 and 7; keep it general.
-     *
-     * A digits-only reference is tried as an id first and then as a code, so a catalogue
-     * that one day carries a purely numeric SKU still resolves. The failure is 422 rather
-     * than 404 because the value arrived in a request body, alongside the other fields
-     * that report their problems that way.
-     */
-    private function resolveItem(int|string $ref): InventoryItem
-    {
-        $item = null;
-
-        if (is_int($ref) || ctype_digit((string) $ref)) {
-            $item = InventoryItem::find((int) $ref);
-        }
-
-        $item ??= InventoryItem::where('code', (string) $ref)->first();
-
-        if (! $item) {
-            throw ValidationException::withMessages([
-                'itemId' => "No inventory item matches \"{$ref}\".",
-            ]);
-        }
-
-        return $item;
-    }
-
-    /**
      * The catalogue row a supply-request body names, by `itemId` or by `itemTitle`.
      *
      * Spec §3.4: the contract's POST sends free text, but a request that cannot be linked
@@ -414,7 +387,7 @@ class InventoryService implements InventoryServiceInterface
     private function resolveRequestedItem(array $data): InventoryItem
     {
         if (isset($data['itemId'])) {
-            return $this->resolveItem($data['itemId']);
+            return InventoryItem::resolve($data['itemId']);
         }
 
         $title = trim((string) ($data['itemTitle'] ?? ''));
