@@ -29,6 +29,12 @@ use Override;
  *    closing day's takings, so the end is pushed to endOfDay(). The columns are
  *    datetime(0), and Laravel binds a Carbon as 'Y-m-d H:i:s', so the bound value is
  *    exactly `$end 23:59:59` — the last instant the column can hold.
+ *
+ * 3. DATE-CAST COLUMNS ARE COMPARED BY DAY, NOT BY STRING. endOfDay only rescues a
+ *    datetime column. A `date`-cast attribute is written back as 'Y-m-d H:i:s', which
+ *    MySQL truncates in its DATE column and SQLite stores whole, so a string BETWEEN
+ *    agrees on one driver and drops the closing day on the other. Those predicates use
+ *    whereDate >= / <=, which both drivers compile to a day-granular comparison.
  */
 class FinancialReportService implements FinancialReportServiceInterface
 {
@@ -98,11 +104,19 @@ class FinancialReportService implements FinancialReportServiceInterface
                     'total_collected_syp_new' => (float) $logs
                         ->where('transaction_type', TreasuryLogType::INCOME->value)->sum('amount'),
                     'pending_receivables_syp_new' => $this->receivables($branchId),
-                    // closure_date is a plain date column, so the raw strings are already
-                    // inclusive at both ends without any time component to lose.
+                    // whereDate, not whereBetween on the raw strings. closure_date is a
+                    // DATE column but the model casts it to `date`, and Laravel writes a
+                    // Carbon back with the model's 'Y-m-d H:i:s' format: MySQL's DATE
+                    // type truncates that to '2026-08-31', SQLite's dynamic typing keeps
+                    // '2026-08-31 00:00:00' verbatim. A string BETWEEN then sorts the
+                    // stored value AFTER the '2026-08-31' bound and drops the closing
+                    // day's closure on SQLite only. whereDate compiles to date(...) on
+                    // MySQL and strftime('%Y-%m-%d', ...) on SQLite, so both drivers
+                    // compare day to day and agree.
                     'closure_discrepancy_count' => TreasuryClosure::withoutGlobalScope('branch')
                         ->where('branch_id', $branchId)
-                        ->whereBetween('closure_date', [$start, $end])
+                        ->whereDate('closure_date', '>=', $start)
+                        ->whereDate('closure_date', '<=', $end)
                         ->where('discrepancy', '!=', 0)
                         ->count(),
                 ];
