@@ -2,11 +2,13 @@
 
 namespace App\Decorators\Accountant\StudentFinanceService;
 
+use App\Decorators\Student\StudentCourseService\CachedStudentCourseService;
 use App\Interfaces\Accountant\StudentFinanceServiceInterface;
 use App\Models\MainTreasuryLog;
 use App\Models\Student;
 use App\Models\StudentCertificateRequest;
 use App\Models\StudentCourse;
+use App\Models\StudentSessionReservation;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Cache;
 
@@ -122,12 +124,31 @@ class CachedStudentFinanceService implements StudentFinanceServiceInterface
 
     public function recordAttendance(int $reservationId, int $branchId): array
     {
-        // Deliberately NOT bumped. Nothing cached here reads attendance or
-        // total_attended_sessions — dues(), statement(), receipt() and certificates() are
-        // all money — while the gate fires for every student walking through the door.
-        // Bumping would flush every branch's cached pages dozens of times an hour to
-        // publish a change none of them display.
-        return $this->innerService->recordAttendance($reservationId, $branchId);
+        // student_finance_version is NOT bumped here: nothing cached under it reads
+        // attendance or total_attended_sessions — dues(), statement(), receipt() and
+        // certificates() are all money — while the gate fires for every student walking
+        // through the door, so bumping it would flush every branch's cached pages dozens
+        // of times an hour to publish a change none of them display.
+        //
+        // A DIFFERENT cache does read it, though, on the Student side of the app:
+        // recordAttendance() below increments student_course.total_attended_sessions,
+        // which EnrolledCourseResource turns into the progress bar GET /courses/my-courses
+        // returns, and CourseAttendanceResource turns into each session's `attended`
+        // status on getCourseDetails() — both served by CachedStudentCourseService under
+        // a key keyed on the student, not the branch, with nothing here to bump it.
+        // Left alone, a student's own progress bar and attendance list can lag a real
+        // mark-present by up to the cache's full TTL. So this crosses the service
+        // boundary deliberately, through the one key CachedStudentCourseService exposes
+        // for exactly this — do not delete this call as stray coupling.
+        $result = $this->innerService->recordAttendance($reservationId, $branchId);
+
+        $studentId = StudentSessionReservation::find($reservationId)?->studentCourse?->student_id;
+
+        if ($studentId !== null) {
+            CachedStudentCourseService::bumpVersionFor($studentId);
+        }
+
+        return $result;
     }
 
     public function certificates(array $filters, int $perPage = 15): LengthAwarePaginator
@@ -154,6 +175,14 @@ class CachedStudentFinanceService implements StudentFinanceServiceInterface
         // still showing this student is wrong the moment the row is closed.
         $result = $this->innerService->withdraw($studentId, $data);
         $this->bump();
+
+        // Same cross-boundary reason as recordAttendance() above: withdraw() flips
+        // student_course.ended to true, and CachedStudentCourseService::getMyCourses()/
+        // getCompletedCourses() partition on that exact column (false/true respectively)
+        // under a key this decorator has no other reason to touch. Without this, a
+        // withdrawn student keeps seeing the course under "my courses" — and missing it
+        // from "completed" — for up to an hour.
+        CachedStudentCourseService::bumpVersionFor($studentId);
 
         return $result;
     }

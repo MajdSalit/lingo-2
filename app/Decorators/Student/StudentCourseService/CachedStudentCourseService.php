@@ -52,14 +52,14 @@ class CachedStudentCourseService implements StudentCourseServiceInterface
         return $result;
     }
 
-    private function versionKey(int $studentId): string
+    private static function versionKey(int $studentId): string
     {
         return "student_courses_version_{$studentId}";
     }
 
     private function version(int $studentId): int
     {
-        return (int) Cache::get($this->versionKey($studentId), 1);
+        return (int) Cache::get(self::versionKey($studentId), 1);
     }
 
     /**
@@ -70,7 +70,23 @@ class CachedStudentCourseService implements StudentCourseServiceInterface
      */
     private function bumpVersion(int $studentId): void
     {
-        Cache::add($this->versionKey($studentId), 1, 3600);
-        Cache::increment($this->versionKey($studentId));
+        self::bumpVersionFor($studentId);
+    }
+
+    /**
+     * Public and static so a decorator OUTSIDE this service's own tree can orphan a
+     * student's cached course lists without duplicating the key string or the
+     * add-then-increment dance. CachedStudentFinanceService::recordAttendance() and
+     * ::withdraw() call this: attendance increments student_course.total_attended_sessions
+     * (which EnrolledCourseResource turns into the progress bar on getMyCourses(), and
+     * CourseAttendanceResource turns into each session's status on getCourseDetails()),
+     * and withdraw() flips student_course.ended (which getMyCourses()/
+     * getCompletedCourses() partition on) — both columns this service's cache reads,
+     * mutated by a write path this service never sees.
+     */
+    public static function bumpVersionFor(int $studentId): void
+    {
+        Cache::add(self::versionKey($studentId), 1, 3600);
+        Cache::increment(self::versionKey($studentId));
     }
 }
