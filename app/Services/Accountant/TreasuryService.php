@@ -169,16 +169,28 @@ class TreasuryService implements TreasuryServiceInterface
                 ? TreasuryLogType::EXPENSE->value
                 : TreasuryLogType::INCOME->value;
 
+            // ---- CANONICAL LOCK ORDER: enrolment -> fines -> treasury --------------
+            // Every money path in this role takes its row locks in that order, and this
+            // call is the first two thirds of it. Give the student back what the payment
+            // credited them, inside this same transaction and under the same row locks
+            // recordPayment() takes: restoring only the drawer left the receivable and
+            // the cash permanently divergent, the notes handed back over the counter
+            // while student_course.paid still said the student had paid them.
+            //
+            // This USED TO SIT BELOW the treasury lock, which inverted the order
+            // recordPayment() uses (enrolment, then fines, then the treasury inside
+            // record()). A payment and a reversal for the same student in the same branch
+            // then each held the row the other was waiting on, and InnoDB broke the cycle
+            // by killing one with SQLSTATE 40001 — a 500 on a rolled-back money movement,
+            // for the commonest use of reversal there is: reverse the mis-keyed payment,
+            // then take it again. DO NOT move it back below the lock. The hoist is free:
+            // $shortfall is not read until the description is assembled, and
+            // reverseStudentCredit() never touches the treasury.
+            $shortfall = $this->reverseStudentCredit($original);
+
             $treasury = MainTreasury::withoutGlobalScope('branch')
                 ->lockForUpdate()
                 ->findOrFail($original->treasury_id);
-
-            // Give the student back what the payment credited them, inside this same
-            // transaction and under the same row locks recordPayment() takes. Restoring
-            // only the drawer left the receivable and the cash permanently divergent: the
-            // notes were handed back over the counter while student_course.paid still
-            // said the student had paid them.
-            $shortfall = $this->reverseStudentCredit($original);
 
             // Appended rather than substituted, and only when the column can hold it:
             // main_treasury_logs.description is a plain string, and reversal_reason is

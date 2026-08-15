@@ -236,4 +236,61 @@ class PaymentReversalTest extends TestCase
             'employee_id' => $this->employee->id, 'amount' => 18750.00,
         ]);
     }
+
+    /**
+     * A lock-ORDER regression guard. It is not, and cannot be, a deadlock reproduction.
+     *
+     * recordPayment() takes its row locks enrolment -> fines -> treasury. reverse() used
+     * to take the treasury FIRST and only afterwards reach the student tables, so a
+     * payment and a reversal for the same student in the same branch could each end up
+     * holding the row the other was waiting on. InnoDB breaks that cycle by killing one
+     * side with SQLSTATE 40001, which surfaces as a 500 on a rolled-back money movement.
+     * "Reverse the mis-keyed payment, then take it again" is the primary use for
+     * reversal, so the pairing is not exotic.
+     *
+     * WHAT THIS PROVES: that reverse() first touches student_course, then student_fines,
+     * then main_treasuries. On MySQL each of those three reads is the lockForUpdate()
+     * read, so first-touch order IS lock-acquisition order, and re-inverting the hoist
+     * flips the sequence and fails here.
+     *
+     * WHAT IT DOES NOT PROVE: that no deadlock occurs. A real one needs two concurrent
+     * connections and this suite is single-process, so the cycle itself is untestable
+     * here. The assertion guards the one invariant that prevents it.
+     *
+     * SQLite compiles `for update` away, so the secondary assertion that these really are
+     * locking reads runs on MySQL only. The ordering assertion runs on both drivers.
+     */
+    public function test_a_reversal_takes_its_locks_in_the_same_order_a_payment_does(): void
+    {
+        $this->levy();
+        // A fine collection, so all three tables are in play: a course-fee reversal never
+        // reaches student_fines and would leave the middle of the order unobserved.
+        $collection = $this->pay(375000);
+
+        $tables = ['student_course', 'student_fines', 'main_treasuries'];
+        $touched = [];
+
+        DB::listen(function ($query) use (&$touched, $tables) {
+            foreach ($tables as $table) {
+                // First touch only: the lock is taken on the first read and held to
+                // commit, so later reads of the same table say nothing about ordering.
+                if (! isset($touched[$table]) && preg_match('/\bfrom\s+[`"]'.$table.'[`"]/i', $query->sql)) {
+                    $touched[$table] = $query->sql;
+                }
+            }
+        });
+
+        $this->treasury()->reverse($collection->id, $this->employee->id, 'Cash returned');
+
+        $this->assertSame($tables, array_keys($touched),
+            'reverse() must acquire its row locks in the same order recordPayment() does '
+            .'(enrolment -> fines -> treasury), or the two deadlock against each other.');
+
+        if (DB::connection()->getDriverName() === 'mysql') {
+            foreach ($touched as $table => $sql) {
+                $this->assertStringContainsString('for update', $sql,
+                    "{$table} was read without a row lock, so ordering it buys nothing.");
+            }
+        }
+    }
 }
