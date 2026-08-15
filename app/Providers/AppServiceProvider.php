@@ -8,6 +8,10 @@ use App\Decorators\Accountant\ExchangeRateService\CachedExchangeRateService;
 use App\Decorators\Accountant\ExchangeRateService\LoggedExchangeRateService;
 use App\Decorators\Accountant\FinancialReportService\CachedFinancialReportService;
 use App\Decorators\Accountant\FinancialReportService\LoggedFinancialReportService;
+use App\Decorators\Accountant\InventoryService\CachedInventoryService;
+use App\Decorators\Accountant\InventoryService\LoggedInventoryService;
+use App\Decorators\Accountant\ShipmentService\CachedShipmentService;
+use App\Decorators\Accountant\ShipmentService\LoggedShipmentService;
 use App\Decorators\Accountant\StudentFinanceService\CachedStudentFinanceService;
 use App\Decorators\Accountant\StudentFinanceService\LoggedStudentFinanceService;
 use App\Decorators\Accountant\TreasuryService\CachedTreasuryService;
@@ -277,27 +281,29 @@ class AppServiceProvider extends ServiceProvider
             );
         });
 
-        // TEMPORARY — Task 3 of the inventory phase. A plain binding so InventoryController
-        // can resolve its interface before the decorators exist. Task 8 REPLACES this line
-        // with the Logged(Cached(Base)) pipeline every other Accountant service uses, and
-        // removes InventoryServiceInterface from AccountantRouteCoverageTest's
-        // NOT_YET_DECORATED list at the same time.
-        //
-        // Autowired, so its two constructor dependencies need nothing here:
-        // InventoryMovementService is a concrete class, and StudentFinanceServiceInterface
-        // — which Task 7's claim gate asks for the student's arrears (spec §2.9) — is
-        // bound above. Note that resolving it here therefore reaches the FULL
-        // Logged(Cached(StudentFinanceService)) pipeline, which is deliberate: the gate
-        // must see whatever the rest of the API sees.
-        $this->app->bind(InventoryServiceInterface::class, InventoryService::class);
+        // The base service is autowired, so its two constructor dependencies need nothing
+        // here: InventoryMovementService is a concrete class, and
+        // StudentFinanceServiceInterface — which Task 7's claim gate asks for the
+        // student's arrears (spec §2.9) — is bound above. Resolving it therefore reaches
+        // the FULL Logged(Cached(StudentFinanceService)) pipeline, which is deliberate:
+        // the gate must see whatever the rest of the API sees.
+        $this->app->bind(InventoryServiceInterface::class, function ($app) {
+            return new LoggedInventoryService(
+                new CachedInventoryService($app->make(InventoryService::class))
+            );
+        });
 
-        // TEMPORARY — Task 5 of the inventory phase, for exactly the same reason as the
-        // line above. Task 8 REPLACES this with Logged(Cached(Base)) and removes
-        // ShipmentServiceInterface from AccountantRouteCoverageTest's NOT_YET_DECORATED
-        // list at the same time. ShipmentService's own dependencies need no binding:
-        // InventoryMovementService is a concrete class Laravel autowires, and
-        // TreasuryServiceInterface is already bound above.
-        $this->app->bind(ShipmentServiceInterface::class, ShipmentService::class);
+        // Same pipeline, and the same single `inventory_version` counter — every write
+        // here orphans the inventory reads above and vice versa (spec §5.1). The base
+        // service's dependencies need no binding either: InventoryMovementService is a
+        // concrete class Laravel autowires, and TreasuryServiceInterface is bound above,
+        // so a dispatch's shipping-fee expense goes through the treasury's own cache
+        // pipeline and bumps that counter for us.
+        $this->app->bind(ShipmentServiceInterface::class, function ($app) {
+            return new LoggedShipmentService(
+                new CachedShipmentService($app->make(ShipmentService::class))
+            );
+        });
     }
 
     public function boot(): void

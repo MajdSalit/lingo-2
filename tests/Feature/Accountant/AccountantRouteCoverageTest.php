@@ -17,13 +17,13 @@ use Tests\TestCase;
 class AccountantRouteCoverageTest extends TestCase
 {
     /**
-     * Interfaces whose Logged(Cached(Base)) pipeline has not been written yet. Task 8 of
-     * the inventory phase empties this list; an empty list is the finished state, so do
-     * not add to it for any other reason.
+     * Interfaces whose Logged(Cached(Base)) pipeline has not been written yet. Emptied by
+     * Task 8 of the inventory phase, which decorated the last two — an empty list is the
+     * finished state, so do not add to it for any other reason.
      *
      * @var array<int, string>
      */
-    private const NOT_YET_DECORATED = ['InventoryServiceInterface', 'ShipmentServiceInterface'];
+    private const NOT_YET_DECORATED = [];
 
     /**
      * 45 routes, which is the finished Phase 2 surface. Phase 1 finished at 32; the
@@ -93,11 +93,12 @@ class AccountantRouteCoverageTest extends TestCase
 
             $resolved = get_class(app($interface));
 
-            // The inventory phase lands its services before its decorators: Tasks 3 and 5
-            // bind InventoryService and ShipmentService plainly so their controllers can
-            // resolve, and Task 8 wraps both.
-            // Until then the interface is still checked — against its base service — so a
-            // broken binding cannot hide behind the exemption.
+            // The list is empty and meant to stay that way. It existed because the
+            // inventory phase landed its services before its decorators: Tasks 3 and 5
+            // bound InventoryService and ShipmentService plainly so their controllers
+            // could resolve, and Task 8 wrapped both. An exempt interface was still
+            // checked — against its base service — so a broken binding could not hide
+            // behind the exemption.
             if (in_array($short, self::NOT_YET_DECORATED, true)) {
                 $this->assertSame(
                     "App\\Services\\Accountant\\{$service}",

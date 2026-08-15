@@ -140,6 +140,19 @@ class ShipmentEndpointsTest extends TestCase
             ->assertJsonPath('data.0.id', $toDamascus->id);
     }
 
+    public function test_an_unrecognised_status_filter_is_refused_rather_than_answered_empty(): void
+    {
+        $this->pendingShipment();
+
+        // Two reasons this is a 422 and not an empty page. A typo that reads as "no
+        // shipments" is worse than one that reads as "no such status" — and `status` is
+        // interpolated into the page's cache key, so an unbounded value lets a caller
+        // mint Redis keys of any length they like.
+        $this->getJson('/api/accountant/shipments?status=not_a_status')
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('status');
+    }
+
     public function test_a_branch_may_read_a_board_it_is_not_on(): void
     {
         $this->pendingShipment();

@@ -4,6 +4,7 @@ namespace Tests\Unit\Services\Accountant;
 
 use App\Enums\InventoryAdjustmentType;
 use App\Exceptions\Accountant\AccountantApiException;
+use App\Interfaces\Accountant\InventoryServiceInterface;
 use App\Models\Branch;
 use App\Models\Course;
 use App\Models\Employee;
@@ -23,6 +24,7 @@ use Database\Seeders\InventoryItemSeeder;
 use Database\Seeders\InventoryStockSeeder;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\ValidationException;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
@@ -469,16 +471,34 @@ class DeliverableClaimGateTest extends TestCase
             ->assertStatus(200)
             ->assertJsonPath('data.stats.active_loans_count', 0);
 
-        $this->claim(['itemId' => 'MN-BK-201']);   // returnable
-        $this->claim(['itemId' => 'MN-CR-101']);   // not returnable
+        // Through the CONTAINER, unlike every other case in this file, which builds the
+        // base service by hand so refusals surface as exceptions. Since Task 8 the read
+        // above is cached under inventory_branch_v{n}_{branchId}, and only the Cached
+        // decorator bumps the version — a claim made on the bare service would leave the
+        // second read serving the first one's payload, and this case would quietly assert
+        // nothing at all. Resolving the interface runs the same Logged(Cached(Base))
+        // pipeline the endpoint runs, so what is asserted below is the real round trip.
+        $inventory = app(InventoryServiceInterface::class);
+        $claim = fn (string $item) => $inventory->claimDeliverable(
+            $this->student->id,
+            ['itemId' => $item, 'branchId' => $this->damascus->id, 'quantity' => 1],
+            $this->damascus->id,
+            $this->employee->id,
+        );
+
+        $claim('MN-BK-201');   // returnable
+        $claim('MN-CR-101');   // not returnable
 
         $this->getJson("/api/accountant/inventory/branch/{$this->damascus->id}")
             ->assertStatus(200)
             // One, not two: a certificate is handed over, not lent.
             ->assertJsonPath('data.stats.active_loans_count', 1);
 
-        // And it closes when the copy comes back.
+        // And it closes when the copy comes back. This one is a raw model write with no
+        // service behind it, so nothing bumps the version — the cache is cleared by hand
+        // rather than by pretending a decorator saw it.
         StudentDeliverable::whereNotNull('due_back_at')->update(['returned_at' => now()]);
+        Cache::flush();
 
         $this->getJson("/api/accountant/inventory/branch/{$this->damascus->id}")
             ->assertJsonPath('data.stats.active_loans_count', 0);

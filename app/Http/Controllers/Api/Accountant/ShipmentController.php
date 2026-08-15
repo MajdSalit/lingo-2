@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\Accountant;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Accountant\IndexShipmentsRequest;
 use App\Http\Requests\Accountant\StoreShipmentRequest;
 use App\Http\Requests\Accountant\UpdateShipmentStatusRequest;
 use App\Http\Resources\Accountant\ShipmentResource;
@@ -41,7 +42,7 @@ class ShipmentController extends Controller
         ], 403);
     }
 
-    public function index(Request $request): JsonResponse
+    public function index(IndexShipmentsRequest $request): JsonResponse
     {
         if (! $this->branchId($request)) {
             return $this->noBranchResponse();
