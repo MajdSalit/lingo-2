@@ -682,6 +682,20 @@ class StudentFinanceService implements StudentFinanceServiceInterface
     {
         $log = MainTreasuryLog::with(['executedBy.user', 'branch'])->findOrFail($treasuryLogId);
 
+        // Not every voucher is a student payment. The findOrFail below reads source_id
+        // as an enrolment id whatever wrote it, which is safe only while every other
+        // voucher carries a null source_id — Task 7 adds more source_type values, and a
+        // numeric source_id under one of them would print a confident, WRONG receipt: a
+        // real student's name, code and course above another transaction's money.
+        //
+        // Refused explicitly rather than left to findOrFail's 404, which reads as "no
+        // such receipt" and sends the cashier hunting for a voucher that is right there.
+        if ($log->source_type !== 'student_course' || $log->source_id === null) {
+            throw ValidationException::withMessages([
+                'receipt' => "Voucher #{$log->id} is not a student payment, so it has no student receipt.",
+            ]);
+        }
+
         $enrolment = StudentCourse::with(['student.user', 'course'])->findOrFail($log->source_id);
         $student = $enrolment->student->user;
         $cashier = $log->executedBy?->user;

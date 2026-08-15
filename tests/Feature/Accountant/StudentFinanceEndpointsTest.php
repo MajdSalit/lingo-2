@@ -7,6 +7,7 @@ use App\Models\Course;
 use App\Models\Employee;
 use App\Models\ExchangeRate;
 use App\Models\MainTreasury;
+use App\Models\MainTreasuryLog;
 use App\Models\Student;
 use App\Models\StudentCourse;
 use App\Models\User;
@@ -317,6 +318,27 @@ class StudentFinanceEndpointsTest extends TestCase
         // The fee leg still reports its own 125,000 under the old key.
         $this->getJson("/api/accountant/financials/receipts/{$feeId}/print")
             ->assertJsonPath('data.total_amount_syp_new', 125000);
+    }
+
+    public function test_printing_a_receipt_for_a_voucher_that_is_not_a_student_payment_is_refused(): void
+    {
+        $enrolment = StudentCourse::withoutGlobalScopes()->firstOrFail();
+
+        $log = MainTreasuryLog::create([
+            'branch_id' => $this->branch->id,
+            'treasury_id' => MainTreasury::withoutGlobalScopes()->firstOrFail()->id,
+            'employee_id' => $this->employee->id,
+            'transaction_type' => 'expense',
+            'amount' => 100000, 'paid_usd' => 0, 'paid_syp_new' => 100000,
+            'description' => 'Monthly rent', 'category' => 'rent',
+            // A numeric source_id under a source_type that is not an enrolment: the
+            // combination Task 7 introduces, and the one that printed a wrong receipt.
+            'source_type' => 'expense_claim', 'source_id' => $enrolment->id,
+        ]);
+
+        $this->getJson("/api/accountant/financials/receipts/{$log->id}/print")
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('receipt');
     }
 
     public function test_a_receipt_prints_the_rate_that_was_applied(): void

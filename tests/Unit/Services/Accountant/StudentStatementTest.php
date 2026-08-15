@@ -2,11 +2,13 @@
 
 namespace Tests\Unit\Services\Accountant;
 
+use App\Enums\TreasuryLogType;
 use App\Models\Branch;
 use App\Models\Course;
 use App\Models\Employee;
 use App\Models\ExchangeRate;
 use App\Models\MainTreasury;
+use App\Models\MainTreasuryLog;
 use App\Models\Student;
 use App\Models\StudentCourse;
 use App\Models\StudentFine;
@@ -14,6 +16,7 @@ use App\Services\Accountant\ExchangeRateService;
 use App\Services\Accountant\StudentFinanceService;
 use App\Services\Accountant\TreasuryService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
 class StudentStatementTest extends TestCase
@@ -132,6 +135,34 @@ class StudentStatementTest extends TestCase
         $this->assertSame(15000.0, $receipt['payment_breakdown_syp']['exchange_rate_used']);
         $this->assertSame(100.0, $receipt['paid_amount_usd']);
         $this->assertStringContainsString((string) $log->id, $receipt['qr_code_data']);
+    }
+
+    /**
+     * receipt() ran StudentCourse::findOrFail($log->source_id) on whatever voucher id it
+     * was handed. Safe only while every other voucher carries a null source_id — Task 7
+     * adds more source_type values, and a numeric source_id under another type would
+     * render a confident, wrong student receipt.
+     */
+    public function test_a_voucher_that_is_not_a_student_payment_has_no_student_receipt(): void
+    {
+        $enrolment = StudentCourse::withoutGlobalScopes()->firstOrFail();
+
+        $log = MainTreasuryLog::create([
+            'branch_id' => $this->branch->id,
+            'treasury_id' => MainTreasury::withoutGlobalScopes()->firstOrFail()->id,
+            'employee_id' => $this->employee->id,
+            'transaction_type' => TreasuryLogType::EXPENSE->value,
+            'amount' => 100000, 'paid_usd' => 0, 'paid_syp_new' => 100000,
+            'description' => 'Monthly rent', 'category' => 'rent',
+            // The id collides with a real enrolment, which is exactly how the wrong
+            // student's name would have reached the printed page.
+            'source_type' => 'expense_claim', 'source_id' => $enrolment->id,
+        ]);
+
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('is not a student payment');
+
+        $this->service()->receipt($log->id);
     }
 
     /**
