@@ -293,4 +293,47 @@ class PaymentReversalTest extends TestCase
             }
         }
     }
+
+    /**
+     * main_treasury_logs.description is varchar(255); reversal_reason validates to 1000.
+     * Something has to give, and it must not be the note.
+     *
+     * The old guard appended the shortfall note "only when the column can hold it", so a
+     * 240-character reason silently threw the note away — and the note is the ONLY record
+     * anywhere that a reversal could not be fully absorbed. It is the reason that gets
+     * cut now.
+     */
+    public function test_a_long_reason_never_costs_the_shortfall_note(): void
+    {
+        $payment = $this->pay(400000);
+        // Something else already took the credit away, so the reversal cannot absorb it
+        // all and has a note to carry.
+        $this->enrolment->update(['paid' => 100000]);
+
+        $reason = str_repeat('a', 240);
+        $reversal = $this->treasury()->reverse($payment->id, $this->employee->id, $reason);
+        $stored = $reversal->fresh()->description;
+
+        $this->assertStringContainsString('note: only 100000 of 400000', $stored,
+            'the shortfall note must survive a long reason — it is the only record of it anywhere');
+        $this->assertLessThanOrEqual(255, mb_strlen($stored));
+        // The reason is cut, not dropped: the head of it is still readable.
+        $this->assertStringStartsWith(str_repeat('a', 100), $stored);
+    }
+
+    /**
+     * The other half of the same column mismatch, and the more severe one: with no
+     * shortfall the old code passed the reason through whole, so a reason between 256 and
+     * 1000 characters aborted the INSERT under MySQL strict mode and rolled back a
+     * legitimate reversal — the drawer stayed wrong and the cashier saw a 500.
+     */
+    public function test_an_over_long_reason_cannot_abort_the_insert(): void
+    {
+        $payment = $this->pay(400000);
+
+        $reversal = $this->treasury()->reverse($payment->id, $this->employee->id, str_repeat('b', 900));
+
+        $this->assertLessThanOrEqual(255, mb_strlen($reversal->fresh()->description));
+        $this->assertSame(0.0, $this->drawer());
+    }
 }

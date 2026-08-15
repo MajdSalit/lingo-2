@@ -14,6 +14,7 @@ use App\Models\TreasuryClosure;
 use App\Models\UsdBanknoteSerial;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Override;
 
@@ -192,13 +193,22 @@ class TreasuryService implements TreasuryServiceInterface
                 ->lockForUpdate()
                 ->findOrFail($original->treasury_id);
 
-            // Appended rather than substituted, and only when the column can hold it:
-            // main_treasury_logs.description is a plain string, and reversal_reason is
-            // validated to 1000 characters, so a long reason plus a note would fail the
-            // insert and roll back a legitimate reversal.
-            $description = $shortfall !== null && mb_strlen($reason.$shortfall) <= 255
-                ? $reason.$shortfall
-                : $reason;
+            // main_treasury_logs.description is varchar(255) while reversal_reason
+            // validates to 1000 characters, so something has to give. It is the REASON
+            // that gets cut, never the note.
+            //
+            // The note is the only record ANYWHERE that a reversal could not be fully
+            // absorbed — there is no column for it — and the old "append only when the
+            // column can hold it" guard silently discarded it whenever the reason ran
+            // past ~187 characters, which is precisely when a human was explaining
+            // something worth keeping. Capping the reason keeps both.
+            //
+            // The no-note path is capped for a blunter reason: passed through whole, a
+            // reason of 256..1000 characters aborts the INSERT under MySQL strict mode
+            // (SQLSTATE 22001) and rolls back an otherwise legitimate reversal, leaving
+            // the drawer wrong and the cashier looking at a 500.
+            $note = $shortfall ?? '';
+            $description = Str::limit($reason, max(0, 255 - mb_strlen($note)), '').$note;
 
             $reversal = MainTreasuryLog::create([
                 'branch_id' => $original->branch_id,
