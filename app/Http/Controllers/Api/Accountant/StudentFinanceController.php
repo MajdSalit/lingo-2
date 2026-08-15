@@ -3,9 +3,11 @@
 namespace App\Http\Controllers\Api\Accountant;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Accountant\RecordAttendanceRequest;
 use App\Http\Requests\Accountant\StoreAccountantStudentRequest;
 use App\Http\Requests\Accountant\StoreStudentAdjustmentRequest;
 use App\Http\Requests\Accountant\StoreStudentPaymentRequest;
+use App\Http\Requests\Accountant\WithdrawStudentRequest;
 use App\Http\Resources\Accountant\StudentDuesResource;
 use App\Http\Resources\Accountant\StudentPaymentResource;
 use App\Interfaces\Accountant\StudentFinanceServiceInterface;
@@ -145,6 +147,49 @@ class StudentFinanceController extends Controller
             'status' => true,
             'message' => 'Receipt retrieved successfully.',
             'data' => $this->studentFinanceService->receipt($id),
+        ], 200);
+    }
+
+    public function attendance(RecordAttendanceRequest $request): JsonResponse
+    {
+        if (! $branchId = $this->branchId($request)) {
+            return $this->noBranchResponse();
+        }
+
+        $result = $this->studentFinanceService->recordAttendance(
+            $request->integer('reservation_id'), $branchId
+        );
+
+        // 200 when the student is admitted, 403 when they are turned away — but the SAME
+        // data payload either way, so the refusal screen at the door can show the balance
+        // that caused it without a second round trip.
+        return response()->json([
+            'status' => $result['is_allowed'],
+            'message' => $result['reason'] ?? 'Attendance recorded successfully.',
+            'data' => $result,
+        ], $result['is_allowed'] ? 200 : 403);
+    }
+
+    public function withdraw(WithdrawStudentRequest $request, int $id): JsonResponse
+    {
+        if (! $this->branchId($request)) {
+            return $this->noBranchResponse();
+        }
+
+        $enrolment = $this->studentFinanceService->withdraw($id, $request->validated());
+
+        return response()->json([
+            'status' => true,
+            'message' => 'Student withdrawn successfully.',
+            'data' => [
+                'student_id' => $enrolment->student_id,
+                'course_id' => $enrolment->course_id,
+                'withdrawn_at' => $enrolment->withdrawn_at?->toDateTimeString(),
+                'withdrawal_reason' => $enrolment->withdrawal_reason,
+                // Flat zero, by policy: withdrawing refunds nothing, and the frozen
+                // balance is read from the statement rather than from here.
+                'refund_amount_syp_new' => 0,
+            ],
         ], 200);
     }
 }

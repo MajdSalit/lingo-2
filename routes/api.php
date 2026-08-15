@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\Accountant\BootstrapController;
+use App\Http\Controllers\Api\Accountant\CertificateController;
 use App\Http\Controllers\Api\Accountant\ExchangeRateController;
 use App\Http\Controllers\Api\Accountant\StudentFinanceController;
 use App\Http\Controllers\Api\Accountant\TreasuryController;
@@ -168,6 +169,12 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/financials/students/{id}/adjustments', [StudentFinanceController::class, 'adjustment']);
         Route::get('/reports/students/{id}/statement', [StudentFinanceController::class, 'statement']);
         Route::get('/financials/receipts/{id}/print', [StudentFinanceController::class, 'receipt']);
+
+        Route::post('/attendance/sessions', [StudentFinanceController::class, 'attendance']);
+        Route::post('/students/{id}/withdraw', [StudentFinanceController::class, 'withdraw']);
+
+        Route::get('/certificates', [CertificateController::class, 'index']);
+        Route::put('/certificates/{id}/status', [CertificateController::class, 'updateStatus']);
     });
 
 });

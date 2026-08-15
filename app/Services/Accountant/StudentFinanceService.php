@@ -895,7 +895,10 @@ class StudentFinanceService implements StudentFinanceServiceInterface
     #[Override]
     public function updateCertificateStatus(int $id, string $status): StudentCertificateRequest
     {
-        $request = StudentCertificateRequest::with('studentCourse')->findOrFail($id);
+        // The same eager load certificates() uses: CertificateResource reads the student
+        // and the course through the enrolment, and this row goes back through it too.
+        $request = StudentCertificateRequest::with(['studentCourse.student.user', 'studentCourse.course'])
+            ->findOrFail($id);
 
         if ($status === CertificateRequestStatus::RECEIVED->value) {
             $enrolment = $request->studentCourse;

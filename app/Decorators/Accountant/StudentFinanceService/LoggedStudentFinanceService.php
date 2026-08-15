@@ -96,21 +96,50 @@ class LoggedStudentFinanceService implements StudentFinanceServiceInterface
 
     public function recordAttendance(int $reservationId, int $branchId): array
     {
-        throw new \RuntimeException('Not implemented until Task 7.');
+        $result = $this->innerService->recordAttendance($reservationId, $branchId);
+
+        // Logged at both outcomes, and refusals at warning: a student turned away at the
+        // door is the one event here somebody will come back and dispute.
+        if ($result['is_allowed']) {
+            Log::info("[StudentFinanceService] Session #{$reservationId} marked attended on Branch ID: {$branchId}");
+        } else {
+            Log::warning("[StudentFinanceService] Entry REFUSED for session #{$reservationId} on Branch ID: "
+                ."{$branchId} ({$result['attendance_status']}, balance {$this->scalar($result['remaining_balance_syp_new'])})");
+        }
+
+        return $result;
     }
 
     public function certificates(array $filters, int $perPage = 15): LengthAwarePaginator
     {
-        throw new \RuntimeException('Not implemented until Task 7.');
+        return $this->innerService->certificates($filters, $perPage);
     }
 
     public function updateCertificateStatus(int $id, string $status): StudentCertificateRequest
     {
-        throw new \RuntimeException('Not implemented until Task 7.');
+        try {
+            $result = $this->innerService->updateCertificateStatus($id, $status);
+            Log::info("[StudentFinanceService] Certificate request #{$id} moved to {$status}");
+
+            return $result;
+        } catch (\Exception $e) {
+            Log::error("[StudentFinanceService] FAILED to move certificate request #{$id} to {$status}. Error: ".$e->getMessage());
+            throw $e;
+        }
     }
 
     public function withdraw(int $studentId, array $data): StudentCourse
     {
-        throw new \RuntimeException('Not implemented until Task 7.');
+        try {
+            $result = $this->innerService->withdraw($studentId, $data);
+            // The balance is frozen, not refunded, so what it stood at is worth recording.
+            Log::info("[StudentFinanceService] Student {$studentId} withdrawn from enrolment #{$result->id} "
+                ."(fee {$result->total_price}, paid {$result->paid}, no refund)");
+
+            return $result;
+        } catch (\Exception $e) {
+            Log::error("[StudentFinanceService] FAILED to withdraw student {$studentId}. Error: ".$e->getMessage());
+            throw $e;
+        }
     }
 }

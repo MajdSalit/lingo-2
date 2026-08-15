@@ -27,9 +27,11 @@ class CachedStudentFinanceService implements StudentFinanceServiceInterface
      * reader would repopulate the cache from pre-commit state under that key and serve it
      * for the full hour.
      *
-     * Tasks 6 and 7 add seven more methods here: if any of them calls another through
-     * $this, or if a caller wraps a decorated call in DB::transaction, switch this to
-     * DB::afterCommit as CachedTreasuryService does.
+     * Still true after Task 7: withdraw() is the only new write that opens a transaction,
+     * and it opens it inside the BASE service, so it has committed by the time the bump
+     * below runs. If a later method calls another through $this, or a caller wraps a
+     * decorated call in DB::transaction, switch this to DB::afterCommit as
+     * CachedTreasuryService does.
      */
     private function bump(): void
     {
@@ -120,21 +122,39 @@ class CachedStudentFinanceService implements StudentFinanceServiceInterface
 
     public function recordAttendance(int $reservationId, int $branchId): array
     {
-        throw new \RuntimeException('Not implemented until Task 7.');
+        // Deliberately NOT bumped. Nothing cached here reads attendance or
+        // total_attended_sessions — dues(), statement(), receipt() and certificates() are
+        // all money — while the gate fires for every student walking through the door.
+        // Bumping would flush every branch's cached pages dozens of times an hour to
+        // publish a change none of them display.
+        return $this->innerService->recordAttendance($reservationId, $branchId);
     }
 
     public function certificates(array $filters, int $perPage = 15): LengthAwarePaginator
     {
-        throw new \RuntimeException('Not implemented until Task 7.');
+        $version = Cache::get('student_finance_version', 1);
+        $page = request()->integer('page', 1);
+        $key = 'student_certificates_v'.$version.'_'.$this->branchKey().'_'
+            .md5(json_encode($filters))."_page_{$page}_{$perPage}";
+
+        return Cache::remember($key, 3600, fn () => $this->innerService->certificates($filters, $perPage));
     }
 
     public function updateCertificateStatus(int $id, string $status): StudentCertificateRequest
     {
-        throw new \RuntimeException('Not implemented until Task 7.');
+        $result = $this->innerService->updateCertificateStatus($id, $status);
+        $this->bump();
+
+        return $result;
     }
 
     public function withdraw(int $studentId, array $data): StudentCourse
     {
-        throw new \RuntimeException('Not implemented until Task 7.');
+        // dues() lists only enrolments with a null withdrawn_at, so every cached page
+        // still showing this student is wrong the moment the row is closed.
+        $result = $this->innerService->withdraw($studentId, $data);
+        $this->bump();
+
+        return $result;
     }
 }
