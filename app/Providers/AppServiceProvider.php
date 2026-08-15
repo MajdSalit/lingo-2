@@ -14,6 +14,8 @@ use App\Decorators\Accountant\InventoryService\CachedInventoryService;
 use App\Decorators\Accountant\InventoryService\LoggedInventoryService;
 use App\Decorators\Accountant\ShipmentService\CachedShipmentService;
 use App\Decorators\Accountant\ShipmentService\LoggedShipmentService;
+use App\Decorators\Accountant\StaffFeedService\CachedStaffFeedService;
+use App\Decorators\Accountant\StaffFeedService\LoggedStaffFeedService;
 use App\Decorators\Accountant\StudentFinanceService\CachedStudentFinanceService;
 use App\Decorators\Accountant\StudentFinanceService\LoggedStudentFinanceService;
 use App\Decorators\Accountant\SystemService\CachedSystemService;
@@ -56,6 +58,7 @@ use App\Interfaces\Accountant\ExchangeRateServiceInterface;
 use App\Interfaces\Accountant\FinancialReportServiceInterface;
 use App\Interfaces\Accountant\InventoryServiceInterface;
 use App\Interfaces\Accountant\ShipmentServiceInterface;
+use App\Interfaces\Accountant\StaffFeedServiceInterface;
 use App\Interfaces\Accountant\StudentFinanceServiceInterface;
 use App\Interfaces\Accountant\SystemServiceInterface;
 use App\Interfaces\Accountant\TreasuryServiceInterface;
@@ -90,6 +93,7 @@ use App\Services\Accountant\ExchangeRateService;
 use App\Services\Accountant\FinancialReportService;
 use App\Services\Accountant\InventoryService;
 use App\Services\Accountant\ShipmentService;
+use App\Services\Accountant\StaffFeedService;
 use App\Services\Accountant\StudentFinanceService;
 use App\Services\Accountant\SystemService;
 use App\Services\Accountant\TreasuryService;
@@ -331,6 +335,20 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(CourseBatchServiceInterface::class, function ($app) {
             return new LoggedCourseBatchService(
                 new CachedCourseBatchService($app->make(CourseBatchService::class))
+            );
+        });
+
+        // The second pipeline whose cache counter is bumped from outside it. Most of what
+        // invalidates the staff feed is not written through this interface at all: a
+        // `low_stock` line comes out of InventoryMovementService and an `unpaid_student`
+        // line out of InventoryService, both through StaffNotifier — which is undecorated,
+        // needs no binding of its own, and increments `staff_feed_version` itself.
+        // CachedStaffFeedService reads that same constant. The base service has no
+        // dependencies at all: it neither writes notifications nor creates tasks (spec
+        // §2.4 and §2.5).
+        $this->app->bind(StaffFeedServiceInterface::class, function ($app) {
+            return new LoggedStaffFeedService(
+                new CachedStaffFeedService($app->make(StaffFeedService::class))
             );
         });
     }

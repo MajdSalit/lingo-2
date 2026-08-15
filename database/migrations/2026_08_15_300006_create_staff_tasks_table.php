@@ -29,7 +29,9 @@ return new class extends Migration
             $table->date('due_date')->nullable();
             $table->string('priority')->default(TaskPriority::MEDIUM->value);
             $table->string('status')->default(TaskStatus::PENDING->value);
-            // Stamped when the status becomes completed. The API offers no way to clear it.
+            // The timestamp of the CURRENT status, not a history of it: stamped when the
+            // status becomes completed and cleared when it moves back out, so a row can
+            // never read `in_progress` while carrying a completion date.
             $table->timestamp('completed_at')->nullable();
             $table->timestamps();
             $table->softDeletes();

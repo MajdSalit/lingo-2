@@ -88,6 +88,10 @@ class InventoryService implements InventoryServiceInterface
         // instances in the unit tests keep working unchanged; a class-typed parameter is
         // still resolved through make() when the binding builds this service.
         private readonly AuditLogger $audit = new AuditLogger,
+        // Same treatment, same reason. Only claimDeliverable() uses it: the other write
+        // paths here move stock through InventoryMovementService, which raises its own
+        // `low_stock` line.
+        private readonly StaffNotifier $notifier = new StaffNotifier,
     ) {}
 
     /**
@@ -565,7 +569,24 @@ class InventoryService implements InventoryServiceInterface
         //
         //    Before the item is resolved, so a blocked student is told they are blocked
         //    rather than that their item id was mistyped.
-        if ($this->studentFinance->outstandingFor((int) $student->id) > 0) {
+        $outstanding = $this->studentFinance->outstandingFor((int) $student->id);
+
+        if ($outstanding > 0) {
+            // The staff feed's `unpaid_student` line (spec §2.4), written HERE rather
+            // than after a transaction — because this path has none. The gate refuses
+            // before anything is opened, so there is no commit to defer to and
+            // DB::afterCommit() would only fire immediately while implying a transaction
+            // the next reader would go looking for. The insert lands on its own and
+            // survives the throw two lines down, which is the point: the refusal is the
+            // event, and it is the one nobody at the counter writes down.
+            //
+            // Position is load-bearing. It sits AFTER the branch check and the student
+            // lookup and BEFORE the item is resolved, so the only claim it reports is one
+            // refused for arrears — a foreign branch (403), an unknown student (404) and
+            // an empty shelf (422) each leave the feed alone, as they should: none of
+            // them is a statement about the student's balance.
+            $this->notifier->unpaidStudent($student, $branchId, (float) $outstanding);
+
             throw AccountantApiException::forbidden(self::ARREARS_MESSAGE);
         }
 

@@ -27,6 +27,13 @@ use LogicException;
  */
 class InventoryMovementService
 {
+    public function __construct(
+        // Defaulted to the class the container injects anyway, so the hand-built
+        // instances in the unit tests keep working unchanged; a class-typed parameter is
+        // still resolved through make() when the container builds this service.
+        private readonly StaffNotifier $notifier = new StaffNotifier,
+    ) {}
+
     /**
      * Move `$delta` units of one item at one branch, and write the ledger row that
      * explains the move.
@@ -102,7 +109,36 @@ class InventoryMovementService
         $stock->quantity = $after;
         $stock->save();
 
+        $this->notifyIfStockCrossedItsMinimum($stock, $before, $after);
+
         return $adjustment;
+    }
+
+    /**
+     * The staff feed's `low_stock` line (spec §2.4) — fired on the CROSSING, not on the
+     * state.
+     *
+     * `$before` above the minimum and `$after` at or below it, both halves required. The
+     * tempting condition is `$after <= $min` on its own, and it is wrong: a shelf that is
+     * already low is moved by every claim and every damage write-off, so that version
+     * emits one notification per movement and buries the feed under the very item the
+     * accountant has already been told about. The edge happens once and is once worth
+     * saying.
+     *
+     * Deferred to the commit for the same reason the cache bumps are: apply() runs inside
+     * the caller's transaction, and a claim that rolls back at the next statement must not
+     * leave a notification about a shelf that never moved. afterCommit() drops the
+     * callback on rollback, which is exactly that. StaffNotifier swallows its own
+     * failures, which it has to — this closure runs from Connection::commit(), where a
+     * throw would turn an already-committed movement into a 500.
+     */
+    private function notifyIfStockCrossedItsMinimum(InventoryStock $stock, int $before, int $after): void
+    {
+        $minimum = (int) $stock->min_quantity;
+
+        if ($before > $minimum && $after <= $minimum) {
+            DB::afterCommit(fn () => $this->notifier->lowStock($stock));
+        }
     }
 
     /**

@@ -373,9 +373,15 @@ Three counters rather than Phase 2's one because these three domains genuinely d
 together — a batch creation has nothing to do with a task being ticked off. Backups are not
 cached: the list is short, and a stale backup list is a safety problem, not a performance one.
 
-**`audit_version` must be bumped by `AuditLogger` itself**, which is undecorated — so the
-bump lives in the logger, not in a cache decorator. Called out because it is the one place
-this phase breaks the "writes bump in the Cached decorator" shape.
+**`audit_version` and `staff_feed_version` are bumped by their writers**, not by a Cached
+decorator. `AuditLogger` and `StaffNotifier` are both undecorated, and — more to the point —
+both are called from services that are *not* on the pipeline whose cache they invalidate: a
+notification is written from `InventoryMovementService` and `InventoryService`, neither of
+which is a `StaffFeedService`. No decorator is on the call path, so the bump lives in the
+writer.
+
+(An earlier draft of this paragraph called `audit_version` "the one place" this phase breaks
+the writes-bump-in-the-decorator shape. There are two, for the same reason.)
 
 ---
 
