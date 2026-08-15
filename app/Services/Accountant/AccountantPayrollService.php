@@ -18,6 +18,7 @@ use App\Models\TeacherPayroll;
 use App\Models\TeacherSessionPrice;
 use App\Models\User;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -122,38 +123,89 @@ class AccountantPayrollService implements AccountantPayrollServiceInterface
     #[Override]
     public function payout(int $teacherId, int $branchId, int $employeeId, array $data): MainTreasuryLog
     {
-        return DB::transaction(function () use ($teacherId, $branchId, $employeeId, $data) {
+        // Resolved before a single piaster leaves the drawer. The id arrives straight off
+        // the route with no model binding and no exists: rule, so without this a payout to
+        // a teacher who does not exist debited the drawer and wrote a voucher carrying
+        // source_id=999999 that could never be reconciled. Teacher carries no
+        // BelongsToBranch (the table has no branch_id), so this is an institute-wide
+        // lookup — the same one timesheet() already does.
+        $teacher = Teacher::findOrFail($teacherId);
+
+        return DB::transaction(function () use ($teacher, $branchId, $employeeId, $data) {
             // record() runs its own transaction and validates the legs; a negative leg or
             // a USD payment with no rate throws out of here and rolls the whole thing back,
-            // so the payroll row below is never marked paid against a voucher that failed.
+            // so the payroll rows below are never marked paid against a voucher that failed.
             $log = $this->treasuryService->record($branchId, $employeeId, [
                 'transaction_type' => TreasuryLogType::EXPENSE->value,
                 'category' => TreasuryCategory::INSTRUCTOR_PAYOUT->value,
                 'title' => 'Instructor payout',
-                'description' => "Payout for teacher #{$teacherId} covering "
+                'description' => "Payout for teacher #{$teacher->id} covering "
                     ."{$data['period_start_date']} to {$data['period_end_date']}",
                 'paid_usd' => $data['paid_usd'] ?? 0,
                 'paid_syp_new' => $data['paid_syp_new'] ?? 0,
                 'source_type' => 'teachers',
-                'source_id' => $teacherId,
+                'source_id' => $teacher->id,
             ]);
 
-            // Reflect it on the month's payroll row when one exists, so the consolidated
-            // sheet and the drawer tell the same story. A payout for a period with no
-            // payroll row is still a real payment and is recorded regardless.
-            $end = Carbon::parse($data['period_end_date']);
+            // EVERY month the window touches, not just the closing one: a payment covering
+            // 2026-07-01 to 2026-08-31 used to mark August and leave July claiming it was
+            // unpaid, so half the sheet contradicted the drawer.
+            $months = $this->periodMonths($data['period_start_date'], $data['period_end_date']);
 
-            $payroll = TeacherPayroll::where('teacher_id', $teacherId)
-                ->where('month', $end->month)
-                ->where('year', $end->year)
-                ->first();
-
-            if ($payroll) {
-                $payroll->status = 'paid';
-                $payroll->save();
+            // Only an APPROVED row may become paid. The ladder is
+            // draft -> pending_approval -> approved -> paid, and submitForApproval() picks
+            // up drafts only, so a row shoved from draft straight to paid could never
+            // re-enter the workflow. Rows in any other status are LEFT EXACTLY AS THEY ARE
+            // and the payout is still recorded: a cashier handing over cash must not be
+            // blocked by the state of the sheet, and the brief requires a payout with no
+            // payroll row at all to succeed. So a payout does not always flip the sheet.
+            if ($months !== []) {
+                $this->wherePeriodMonths(
+                    TeacherPayroll::where('teacher_id', $teacher->id)->where('status', 'approved'),
+                    $months
+                )->update(['status' => 'paid']);
             }
 
             return $log;
+        });
+    }
+
+    /**
+     * The payroll tables key a period by (month, year), never by a date range, so a
+     * window is matched by listing the calendar months it touches. The months are built
+     * in PHP on purpose: MySQL and SQLite spell their date functions differently and CI
+     * runs on SQLite.
+     *
+     * @return list<array{int, int}> [month, year] pairs, oldest first
+     */
+    private function periodMonths(string $startDate, string $endDate): array
+    {
+        $cursor = Carbon::parse($startDate)->startOfMonth();
+        $last = Carbon::parse($endDate)->startOfMonth();
+
+        $months = [];
+
+        while ($cursor->lessThanOrEqualTo($last)) {
+            $months[] = [$cursor->month, $cursor->year];
+            $cursor->addMonth();
+        }
+
+        return $months;
+    }
+
+    /**
+     * Constrains a payroll query to the given (month, year) pairs. Callers must skip an
+     * empty list — an empty nested where() is dropped by the query builder and would
+     * silently match every row.
+     *
+     * @param  list<array{int, int}>  $months
+     */
+    private function wherePeriodMonths(Builder $query, array $months): Builder
+    {
+        return $query->where(function (Builder $group) use ($months) {
+            foreach ($months as [$month, $year]) {
+                $group->orWhere(fn (Builder $pair) => $pair->where('month', $month)->where('year', $year));
+            }
         });
     }
 
@@ -176,10 +228,16 @@ class AccountantPayrollService implements AccountantPayrollServiceInterface
         $price = TeacherSessionPrice::where('teacher_id', $teacherId)->latest('id')->first();
         $perSession = (float) ($price?->plural_session_price ?? 0);
 
-        $paid = (float) TeacherPayroll::where('teacher_id', $teacherId)
-            ->whereBetween('start_date', [$startDate, $endDate])
-            ->where('status', 'paid')
-            ->sum('net_salary');
+        // Matched by month/year OVERLAP with the window, not by the row's own start_date
+        // falling inside it: a query for 2026-08-05..2026-08-20 against an August row
+        // (start_date 2026-08-01) summed nothing, so an already-paid month reported its
+        // full earnings as still owed and invited a second payment.
+        $months = $this->periodMonths($startDate, $endDate);
+
+        $paid = $months === [] ? 0.0 : (float) $this->wherePeriodMonths(
+            TeacherPayroll::where('teacher_id', $teacherId)->where('status', 'paid'),
+            $months
+        )->sum('net_salary');
 
         $earned = $sessions * $perSession;
 

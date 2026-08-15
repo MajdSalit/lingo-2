@@ -165,6 +165,10 @@ class PayrollEndpointsTest extends TestCase
 
     public function test_paying_out_an_instructor_returns_201_and_marks_the_month_paid(): void
     {
+        // Only an approved row may be paid, so the sheet is walked up the ladder first.
+        TeacherPayroll::withoutGlobalScopes()->where('teacher_id', $this->teacher->id)
+            ->update(['status' => 'approved']);
+
         $this->postJson("/api/accountant/financials/instructors/{$this->teacher->id}/payout", [
             'paid_syp_new' => 25000000, 'paid_usd' => 0,
             'period_start_date' => '2026-08-01', 'period_end_date' => '2026-08-31',
@@ -340,5 +344,71 @@ class PayrollEndpointsTest extends TestCase
         ])->assertStatus(403)->assertJsonPath('status', false);
 
         $this->assertDatabaseCount('payroll_advances', 0);
+    }
+
+    public function test_a_payout_for_a_teacher_that_does_not_exist_is_404_and_leaves_the_drawer_alone(): void
+    {
+        $this->postJson('/api/accountant/financials/instructors/999999/payout', [
+            'paid_syp_new' => 25000000,
+            'period_start_date' => '2026-08-01', 'period_end_date' => '2026-08-31',
+        ])->assertStatus(404);
+
+        // No voucher, and nothing debited against a source_id nothing can reconcile.
+        $this->assertDatabaseCount('main_treasury_logs', 0);
+        $this->assertSame(0.0, (float) MainTreasury::withoutGlobalScopes()->first()->balance);
+    }
+
+    public function test_a_payout_leaves_a_sheet_that_is_not_approved_alone_but_still_records_the_money(): void
+    {
+        // The seeded row is still `draft`. Flipping it to `paid` here would strand it:
+        // submitForApproval() only picks up drafts, so it could never re-enter the ladder.
+        $this->postJson("/api/accountant/financials/instructors/{$this->teacher->id}/payout", [
+            'paid_syp_new' => 25000000,
+            'period_start_date' => '2026-08-01', 'period_end_date' => '2026-08-31',
+        ])->assertStatus(201);
+
+        $this->assertDatabaseHas('teacher_payrolls', [
+            'teacher_id' => $this->teacher->id, 'month' => 8, 'year' => 2026, 'status' => 'draft',
+        ]);
+        // The cashier is never blocked by the state of the sheet.
+        $this->assertDatabaseCount('main_treasury_logs', 1);
+    }
+
+    public function test_a_payout_spanning_two_months_marks_every_approved_month_in_the_window(): void
+    {
+        TeacherPayroll::withoutGlobalScopes()->where('teacher_id', $this->teacher->id)
+            ->update(['status' => 'approved']);
+        TeacherPayroll::withoutGlobalScopes()->create([
+            'branch_id' => $this->branch->id, 'teacher_id' => $this->teacher->id,
+            'month' => 7, 'year' => 2026,
+            'start_date' => '2026-07-01', 'end_date' => '2026-07-31',
+            'gross_salary' => 10000000, 'net_salary' => 10000000, 'status' => 'approved',
+        ]);
+
+        $this->postJson("/api/accountant/financials/instructors/{$this->teacher->id}/payout", [
+            'paid_syp_new' => 35000000,
+            'period_start_date' => '2026-07-01', 'period_end_date' => '2026-08-31',
+        ])->assertStatus(201);
+
+        // One payment, both months settled — half a sheet claiming to be unpaid is a lie.
+        $this->assertDatabaseHas('teacher_payrolls', [
+            'teacher_id' => $this->teacher->id, 'month' => 7, 'year' => 2026, 'status' => 'paid',
+        ]);
+        $this->assertDatabaseHas('teacher_payrolls', [
+            'teacher_id' => $this->teacher->id, 'month' => 8, 'year' => 2026, 'status' => 'paid',
+        ]);
+    }
+
+    public function test_the_timesheet_counts_a_paid_month_whose_window_only_overlaps_the_query(): void
+    {
+        TeacherPayroll::withoutGlobalScopes()->where('teacher_id', $this->teacher->id)
+            ->update(['status' => 'paid']);
+
+        // The row starts 2026-08-01, outside this window. Missing it reported the month
+        // as wholly unpaid and invited a second payment.
+        $this->getJson("/api/accountant/instructors/{$this->teacher->id}/timesheet?start_date=2026-08-05&end_date=2026-08-20")
+            ->assertOk()
+            ->assertJsonPath('data.total_paid_syp_new', 25000000)
+            ->assertJsonPath('data.remaining_balance_syp_new', -25000000);
     }
 }
