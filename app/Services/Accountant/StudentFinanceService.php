@@ -76,14 +76,24 @@ class StudentFinanceService implements StudentFinanceServiceInterface
      * inside the correlated subquery would be redundant. Only deleted_at is honoured —
      * StudentFine is soft-deleted, and a withdrawn fine is not a receivable.
      */
-    private const FINE_OUTSTANDING_SQL = '(select coalesce(sum(sf.amount - sf.paid_amount), 0) '
+    /** Public because FinancialReportService sums it; see REMAINING_SQL below. */
+    public const FINE_OUTSTANDING_SQL = '(select coalesce(sum(sf.amount - sf.paid_amount), 0) '
         .'from student_fines sf where sf.student_course_id = student_course.id and sf.deleted_at is null)';
 
     private const FINE_PAID_SQL = '(select coalesce(sum(sf.paid_amount), 0) '
         .'from student_fines sf where sf.student_course_id = student_course.id and sf.deleted_at is null)';
 
-    /** What is still owed, fee and fines together. */
-    private const REMAINING_SQL = '(student_course.total_price - student_course.paid + '
+    /**
+     * What is still owed, fee and fines together.
+     *
+     * THE definition of a student's debt for the whole Accountant API. dues() filters on
+     * it, outstandingFor() reproduces it row-at-a-time for the gates, and
+     * FinancialReportService SUMs it for the receivables figure in summary() and
+     * branchComparison() — which is why it is public. A report that computed
+     * `total_price - paid` instead would silently drop every unpaid fine and disagree
+     * with the dues list it is supposed to total up.
+     */
+    public const REMAINING_SQL = '(student_course.total_price - student_course.paid + '
         .self::FINE_OUTSTANDING_SQL.')';
 
     /** Everything the student has handed over against this enrolment, fee and fines together. */

@@ -6,6 +6,8 @@ use App\Decorators\Accountant\AccountantPayrollService\CachedAccountantPayrollSe
 use App\Decorators\Accountant\AccountantPayrollService\LoggedAccountantPayrollService;
 use App\Decorators\Accountant\ExchangeRateService\CachedExchangeRateService;
 use App\Decorators\Accountant\ExchangeRateService\LoggedExchangeRateService;
+use App\Decorators\Accountant\FinancialReportService\CachedFinancialReportService;
+use App\Decorators\Accountant\FinancialReportService\LoggedFinancialReportService;
 use App\Decorators\Accountant\StudentFinanceService\CachedStudentFinanceService;
 use App\Decorators\Accountant\StudentFinanceService\LoggedStudentFinanceService;
 use App\Decorators\Accountant\TreasuryService\CachedTreasuryService;
@@ -42,6 +44,7 @@ use App\Decorators\Student\StudentToolsService\CachedStudentToolsService;
 use App\Decorators\Student\StudentToolsService\LoggedStudentToolsService;
 use App\Interfaces\Accountant\AccountantPayrollServiceInterface;
 use App\Interfaces\Accountant\ExchangeRateServiceInterface;
+use App\Interfaces\Accountant\FinancialReportServiceInterface;
 use App\Interfaces\Accountant\StudentFinanceServiceInterface;
 use App\Interfaces\Accountant\TreasuryServiceInterface;
 use App\Interfaces\Admin\CourseServiceInterface;
@@ -71,6 +74,7 @@ use App\Interfaces\Student\StudentSessionServiceInterface;
 use App\Interfaces\Student\StudentToolsServiceInterface;
 use App\Services\Accountant\AccountantPayrollService;
 use App\Services\Accountant\ExchangeRateService;
+use App\Services\Accountant\FinancialReportService;
 use App\Services\Accountant\StudentFinanceService;
 use App\Services\Accountant\TreasuryService;
 use App\Services\Admin\CourseService;
@@ -260,6 +264,12 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(AccountantPayrollServiceInterface::class, function ($app) {
             return new LoggedAccountantPayrollService(
                 new CachedAccountantPayrollService($app->make(AccountantPayrollService::class))
+            );
+        });
+
+        $this->app->bind(FinancialReportServiceInterface::class, function ($app) {
+            return new LoggedFinancialReportService(
+                new CachedFinancialReportService($app->make(FinancialReportService::class))
             );
         });
     }

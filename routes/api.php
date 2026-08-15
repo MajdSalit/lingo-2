@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\Accountant\BootstrapController;
 use App\Http\Controllers\Api\Accountant\CertificateController;
 use App\Http\Controllers\Api\Accountant\ExchangeRateController;
+use App\Http\Controllers\Api\Accountant\FinancialReportController;
 // Aliased: App\Http\Controllers\Api\Admin\PayrollController already owns the bare name below.
 use App\Http\Controllers\Api\Accountant\PayrollController as AccountantPayrollController;
 use App\Http\Controllers\Api\Accountant\StudentFinanceController;
@@ -185,6 +186,10 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/instructors/{id}/timesheet', [AccountantPayrollController::class, 'timesheet']);
         Route::post('/payroll/advances', [AccountantPayrollController::class, 'storeAdvance']);
         Route::put('/payroll/advances/{id}/action', [AccountantPayrollController::class, 'actionAdvance']);
+
+        Route::get('/reports/financial/summary', [FinancialReportController::class, 'summary']);
+        Route::get('/reports/branches/comparison', [FinancialReportController::class, 'comparison']);
+        Route::post('/reports/export', [FinancialReportController::class, 'export']);
     });
 
 });
