@@ -62,12 +62,18 @@ no capacity, so two batches taught by one teacher on the same day are indistingu
 
 ### 2.2 Occupancy needs a capacity, and capacity belongs to the course
 
-`GET /courses` reports `capacity`, `enrolled` and an institute-wide
-`averageOccupancyRate`. A batch carries `max_capacity`, but the course endpoint reports per
+`GET /courses` reports `capacity`, `enrolled` and an `averageOccupancyRate`.
+
+**The average is branch-scoped, not institute-wide** — an earlier draft of this line said
+otherwise and contradicted §4.1. §4.1's table is the scoping authority, and §5's cache key
+carries the branch, which would be pointless for a figure identical everywhere. A batch carries `max_capacity`, but the course endpoint reports per
 *course*, and a course with no batches yet must still answer.
 
 **Decision:** `courses` gains `capacity` (unsigned int, nullable) — the default cohort size.
-`enrolled` counts live `student_course` rows. Occupancy is `enrolled / capacity`, and a
+`enrolled` counts live `student_course` rows, where **live means `withdrawn_at IS NULL`** —
+`FinancialReportService::enrolments()`'s definition verbatim, so occupancy cannot drift from
+the receivables report. Consequence, accepted: a *completed* enrolment still counts as
+occupying a seat until it is withdrawn. Occupancy is `enrolled / capacity`, and a
 course with a null or zero capacity is **excluded from the average** rather than counted as
 0% or crashing on divide-by-zero. A course nobody has sized should not drag the institute's
 occupancy figure down.

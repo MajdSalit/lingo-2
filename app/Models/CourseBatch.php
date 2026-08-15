@@ -21,6 +21,21 @@ class CourseBatch extends Model
 {
     use HasFactory, SoftDeletes;
 
+    /**
+     * The contract's day codes against Carbon's `dayOfWeek`, where 0 is Sunday.
+     *
+     * Here, on the model, rather than in the service or the seeder, because both generate
+     * a timetable from the same `schedule_days` column and a private copy in each is
+     * exactly how two generators start disagreeing about which day 'THU' is. Same reason
+     * InventoryItem::resolve() lives on its model.
+     *
+     * NOT App\Enums\DayOfWeek: that enum holds 'Monday'-style names, and validating the
+     * contract's 'SUN'/'TUE'/'THU' against it would reject every legal payload.
+     */
+    public const DAY_NUMBERS = [
+        'SUN' => 0, 'MON' => 1, 'TUE' => 2, 'WED' => 3, 'THU' => 4, 'FRI' => 5, 'SAT' => 6,
+    ];
+
     protected $fillable = [
         'code', 'course_id', 'branch_id', 'teacher_id', 'instructor_name',
         'start_date', 'schedule_days', 'total_sessions', 'max_capacity',

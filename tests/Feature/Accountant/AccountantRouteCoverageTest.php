@@ -98,18 +98,21 @@ class AccountantRouteCoverageTest extends TestCase
      */
     private const PHASE_3_ROUTES = [
         'GET|HEAD api/accountant/system/audit-logs',
+        'GET|HEAD api/accountant/courses',
+        'POST api/accountant/courses/batches',
+        'GET|HEAD api/accountant/courses/{id}/contract-pdf',
     ];
 
     /**
-     * 46 routes: Phase 1's 32, the inventory phase's 13, and Phase 3's audit-log read.
-     * The URIs are pinned, not just counted — a renamed path with the count intact is
-     * exactly the change a bare assertCount() waves through, and every one of these is a
-     * URL a frontend has already been handed.
+     * 49 routes: Phase 1's 32, the inventory phase's 13, and Phase 3's four so far — the
+     * audit-log read and the three course routes. The URIs are pinned, not just counted —
+     * a renamed path with the count intact is exactly the change a bare assertCount()
+     * waves through, and every one of these is a URL a frontend has already been handed.
      *
      * If this fails, run `php artisan route:list --path=accountant`, and change
      * the lists only when the new routes are ones you meant to add.
      */
-    public function test_the_accountant_route_surface_is_forty_six_routes(): void
+    public function test_the_accountant_route_surface_is_forty_nine_routes(): void
     {
         $expected = array_merge(self::PHASE_1_ROUTES, self::PHASE_2_ROUTES, self::PHASE_3_ROUTES);
         sort($expected);
@@ -121,7 +124,7 @@ class AccountantRouteCoverageTest extends TestCase
             ->all();
 
         $this->assertSame($expected, $uris, "accountant route surface changed:\n".implode("\n", $uris));
-        $this->assertCount(46, $uris);
+        $this->assertCount(49, $uris);
     }
 
     /**

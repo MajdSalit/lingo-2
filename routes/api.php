@@ -2,6 +2,8 @@
 
 use App\Http\Controllers\Api\Accountant\BootstrapController;
 use App\Http\Controllers\Api\Accountant\CertificateController;
+// Aliased: App\Http\Controllers\Api\Admin\CourseController already owns the bare name below.
+use App\Http\Controllers\Api\Accountant\CourseController as AccountantCourseController;
 use App\Http\Controllers\Api\Accountant\ExchangeRateController;
 use App\Http\Controllers\Api\Accountant\FinancialReportController;
 use App\Http\Controllers\Api\Accountant\InventoryController;
@@ -233,6 +235,16 @@ Route::middleware('auth:sanctum')->group(function () {
         // endpoint (spec §2.3). Scoped to the caller's branch plus the branchless
         // rows a console or scheduled operation leaves behind (spec §4.1).
         Route::get('/system/audit-logs', [SystemController::class, 'auditLogs']);
+
+        // Courses and cohorts (phase 3). The list is the caller's own branch, because
+        // occupancy and expected revenue are that branch's numbers (spec §4.1); the
+        // batch write is fenced to it inside the service. Route order is not
+        // load-bearing here: /courses/batches is a POST and the only other nested route
+        // is a GET on /courses/{id}/contract-pdf, so `batches` can never be captured as
+        // an id.
+        Route::get('/courses', [AccountantCourseController::class, 'index']);
+        Route::post('/courses/batches', [AccountantCourseController::class, 'storeBatch']);
+        Route::get('/courses/{id}/contract-pdf', [AccountantCourseController::class, 'contractPdf']);
     });
 
 });

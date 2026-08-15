@@ -3,6 +3,7 @@
 namespace Database\Seeders;
 
 use App\Enums\BatchStatus;
+use App\Models\CourseBatch;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -20,18 +21,16 @@ use Illuminate\Support\Facades\DB;
  * Only branches with staff get batches: created_by is an employee, and EmployeeSeeder
  * puts every employee in the first branch.
  *
- * The generation here mirrors what CourseBatchService will do at runtime — walk forward
+ * The day-code map lives on the CourseBatch model, shared with CourseBatchService: two
+ * copies of it are two generators free to disagree about which day 'THU' is.
+ *
+ * The generation here mirrors what CourseBatchService does at runtime — walk forward
  * from start_date, emit on each scheduled weekday, skip holidays, and give every session
  * its own lesson_plans row — because a seeded cohort with no lesson plans is not bookable
  * and would misrepresent the feature it exists to demonstrate.
  */
 class CourseBatchSeeder extends Seeder
 {
-    /** The contract's day codes against Carbon's dayOfWeek, where 0 is Sunday. */
-    private const DAY_NUMBERS = [
-        'SUN' => 0, 'MON' => 1, 'TUE' => 2, 'WED' => 3, 'THU' => 4, 'FRI' => 5, 'SAT' => 6,
-    ];
-
     /** [schedule days, total sessions, max capacity, status, start offset in days] */
     private const BATCHES = [
         [['SUN', 'TUE', 'THU'], 12, 20, BatchStatus::ACTIVE, 7],
@@ -210,7 +209,7 @@ class CourseBatchSeeder extends Seeder
      */
     private function sessionDates(Carbon $start, array $days, int $total, array $holidays): array
     {
-        $wanted = array_map(fn (string $day) => self::DAY_NUMBERS[$day], $days);
+        $wanted = array_map(fn (string $day) => CourseBatch::DAY_NUMBERS[$day], $days);
         $cursor = $start->copy();
         $dates = [];
         // Bounded: seven weeks per session is far past any real schedule, and a bad

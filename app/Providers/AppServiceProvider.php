@@ -4,6 +4,8 @@ namespace App\Providers;
 
 use App\Decorators\Accountant\AccountantPayrollService\CachedAccountantPayrollService;
 use App\Decorators\Accountant\AccountantPayrollService\LoggedAccountantPayrollService;
+use App\Decorators\Accountant\CourseBatchService\CachedCourseBatchService;
+use App\Decorators\Accountant\CourseBatchService\LoggedCourseBatchService;
 use App\Decorators\Accountant\ExchangeRateService\CachedExchangeRateService;
 use App\Decorators\Accountant\ExchangeRateService\LoggedExchangeRateService;
 use App\Decorators\Accountant\FinancialReportService\CachedFinancialReportService;
@@ -49,6 +51,7 @@ use App\Decorators\Student\StudentSessionService\LoggedStudentSessionService;
 use App\Decorators\Student\StudentToolsService\CachedStudentToolsService;
 use App\Decorators\Student\StudentToolsService\LoggedStudentToolsService;
 use App\Interfaces\Accountant\AccountantPayrollServiceInterface;
+use App\Interfaces\Accountant\CourseBatchServiceInterface;
 use App\Interfaces\Accountant\ExchangeRateServiceInterface;
 use App\Interfaces\Accountant\FinancialReportServiceInterface;
 use App\Interfaces\Accountant\InventoryServiceInterface;
@@ -82,6 +85,7 @@ use App\Interfaces\Student\StudentProfileServiceInterface;
 use App\Interfaces\Student\StudentSessionServiceInterface;
 use App\Interfaces\Student\StudentToolsServiceInterface;
 use App\Services\Accountant\AccountantPayrollService;
+use App\Services\Accountant\CourseBatchService;
 use App\Services\Accountant\ExchangeRateService;
 use App\Services\Accountant\FinancialReportService;
 use App\Services\Accountant\InventoryService;
@@ -316,6 +320,17 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(SystemServiceInterface::class, function ($app) {
             return new LoggedSystemService(
                 new CachedSystemService($app->make(SystemService::class))
+            );
+        });
+
+        // Its own `courses_version` counter rather than the inventory subsystem's shared
+        // one (spec §5): a cohort being opened and a shelf moving have nothing to do with
+        // each other, and one counter across both would make every stock adjustment throw
+        // away the course list too. The base service's only dependency is AuditLogger, a
+        // concrete class Laravel autowires, so it needs nothing here.
+        $this->app->bind(CourseBatchServiceInterface::class, function ($app) {
+            return new LoggedCourseBatchService(
+                new CachedCourseBatchService($app->make(CourseBatchService::class))
             );
         });
     }
