@@ -411,4 +411,41 @@ class PayrollEndpointsTest extends TestCase
             ->assertJsonPath('data.total_paid_syp_new', 25000000)
             ->assertJsonPath('data.remaining_balance_syp_new', -25000000);
     }
+
+    public function test_an_advance_naming_both_a_staff_member_and_a_teacher_is_rejected(): void
+    {
+        $this->postJson('/api/accountant/payroll/advances', [
+            'employee_id' => $this->employee->id, 'teacher_id' => $this->teacher->id,
+            'amount' => 1500000, 'reason' => 'Emergency',
+        ])->assertStatus(422)->assertJsonValidationErrors(['employee_id', 'teacher_id']);
+
+        // Both columns populated would leave the resource silently preferring the employee.
+        $this->assertDatabaseCount('payroll_advances', 0);
+    }
+
+    public function test_an_advance_cannot_be_raised_for_another_branch_employee(): void
+    {
+        $outsider = Employee::factory()->create(['branch_id' => Branch::factory()->create()->id]);
+
+        $this->postJson('/api/accountant/payroll/advances', [
+            'employee_id' => $outsider->id, 'amount' => 1500000, 'reason' => 'Emergency',
+        ])->assertStatus(422)->assertJsonValidationErrors('employee_id');
+
+        $this->assertDatabaseCount('payroll_advances', 0);
+    }
+
+    public function test_an_advance_cannot_be_raised_for_another_branch_teacher(): void
+    {
+        $outsider = Teacher::create([
+            'employee_id' => Employee::factory()->create([
+                'branch_id' => Branch::factory()->create()->id,
+            ])->id,
+        ]);
+
+        $this->postJson('/api/accountant/payroll/advances', [
+            'teacher_id' => $outsider->id, 'amount' => 1500000, 'reason' => 'Emergency',
+        ])->assertStatus(422)->assertJsonValidationErrors('teacher_id');
+
+        $this->assertDatabaseCount('payroll_advances', 0);
+    }
 }
