@@ -191,7 +191,10 @@ Then generation (spec §2.4), the part that makes the feed real:
 cached).
 
 - `create(?int $employeeId): DatabaseBackup` — spec §2.6. Pure PHP, no shelling out:
-  **there is no `mysqldump` or `sqlite3` in the container**, verified. Enumerate tables from
+  one technique must cover both engines — CI runs
+  SQLite, production runs MySQL, and two shell-out paths would mean the tested one is not the
+  shipped one. (An earlier draft said the binaries were absent from the container; they are
+  not — see spec §2.6.) Enumerate tables from
   the schema, read rows in chunks (do not load a table into memory), emit `INSERT`
   statements to the `local` disk.
   - the file header must state it is **data-only, no schema/triggers/views**, and that

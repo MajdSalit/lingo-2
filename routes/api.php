@@ -237,6 +237,13 @@ Route::middleware('auth:sanctum')->group(function () {
         // rows a console or scheduled operation leaves behind (spec §4.1).
         Route::get('/system/audit-logs', [SystemController::class, 'auditLogs']);
 
+        // Backups (phase 3). Institute-wide, not branch-scoped — a database dump is not
+        // per-branch (spec §4.1) — and deliberately not cached: a stale backup list is a
+        // safety problem, not a performance one (spec §5). There is no download route:
+        // the dump lands on the `local` disk, which is not web-reachable.
+        Route::post('/system/backups', [SystemController::class, 'createBackup']);
+        Route::get('/system/backups', [SystemController::class, 'backups']);
+
         // Courses and cohorts (phase 3). The list is the caller's own branch, because
         // occupancy and expected revenue are that branch's numbers (spec §4.1); the
         // batch write is fenced to it inside the service. Route order is not

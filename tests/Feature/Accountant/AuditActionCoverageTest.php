@@ -61,24 +61,22 @@ class AuditActionCoverageTest extends TestCase
     ];
 
     /**
-     * The exemption, and it expires by itself.
+     * The exemption, and it has expired.
      *
-     * An owner file that does not exist yet cannot emit anything, so the requirement is
-     * simply skipped — and the day Task 4 writes `CourseBatchService.php` or Task 6
-     * writes `SystemBackupService.php`, `file_exists()` flips and the emit is enforced
-     * from that commit on. Nothing has to be remembered and no date has to pass.
+     * An owner file that does not exist yet cannot emit anything, so the requirement was
+     * simply skipped — and the day `CourseBatchService.php` and `SystemBackupService.php`
+     * were written, `file_exists()` flipped and both emits became enforced. Both files now
+     * exist, so the list is empty and every action in the enum is checked against real
+     * code.
      *
-     * This list is NOT that exemption. It is the typo guard around it: a missing owner
-     * file silently disables a check forever, so the only files allowed to be missing are
-     * the two the plan says are still unwritten. Once they exist these entries are inert
-     * and may be deleted.
+     * This list was never the exemption itself; it is the typo guard around it. Empty, a
+     * missing owner file is a hard failure rather than a check that silently switches
+     * itself off, which is the finished state. Add to it only for a service that genuinely
+     * has not been written yet.
      *
      * @var array<string, string>
      */
-    private const NOT_WRITTEN_YET = [
-        'create_batch' => 'Task 4 — CourseBatchService',
-        'create_backup' => 'Task 6 — SystemBackupService',
-    ];
+    private const NOT_WRITTEN_YET = [];
 
     /**
      * The one case in the enum that no code path can emit, and the reason it stays.

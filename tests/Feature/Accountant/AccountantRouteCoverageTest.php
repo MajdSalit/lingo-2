@@ -90,9 +90,9 @@ class AccountantRouteCoverageTest extends TestCase
     ];
 
     /**
-     * Phase 3's routes, in their own list for the same reason: the phase boundary is
-     * worth keeping visible in the one file anybody checks it in. Grows to 9 as the
-     * backup task lands.
+     * Phase 3's nine routes, in their own list for the same reason: the phase boundary is
+     * worth keeping visible in the one file anybody checks it in. This closes the
+     * collection — 54 is the final number.
      *
      * @var array<int, string>
      */
@@ -104,22 +104,27 @@ class AccountantRouteCoverageTest extends TestCase
         'GET|HEAD api/accountant/notifications',
         'GET|HEAD api/accountant/tasks',
         'PUT api/accountant/tasks/{id}/status',
+        'POST api/accountant/system/backups',
+        'GET|HEAD api/accountant/system/backups',
     ];
 
     /**
-     * 52 routes: Phase 1's 32, the inventory phase's 13, and Phase 3's seven so far — the
-     * audit-log read, the three course routes and the three staff-feed ones. The URIs are
-     * pinned, not just counted — a renamed path with the count intact is exactly the
-     * change a bare assertCount() waves through, and every one of these is a URL a
-     * frontend has already been handed.
+     * 54 routes, and that is the whole Accountant collection: Phase 1's 32, the inventory
+     * phase's 13, and Phase 3's nine — the audit-log read, the three course routes, the
+     * three staff-feed ones and the two backup routes. The URIs are pinned, not just
+     * counted — a renamed path with the count intact is exactly the change a bare
+     * assertCount() waves through, and every one of these is a URL a frontend has already
+     * been handed.
      *
      * There is no POST /accountant/tasks and there will not be one: the contract has
-     * none, because tasks originate in another role's API (spec §2.5).
+     * none, because tasks originate in another role's API (spec §2.5). There is no
+     * GET /system/backups/{id} either, and no download: the dump lands on the `local`
+     * disk, which is not web-reachable (spec §2.6).
      *
      * If this fails, run `php artisan route:list --path=accountant`, and change
      * the lists only when the new routes are ones you meant to add.
      */
-    public function test_the_accountant_route_surface_is_fifty_two_routes(): void
+    public function test_the_accountant_route_surface_is_fifty_four_routes(): void
     {
         $expected = array_merge(self::PHASE_1_ROUTES, self::PHASE_2_ROUTES, self::PHASE_3_ROUTES);
         sort($expected);
@@ -131,7 +136,7 @@ class AccountantRouteCoverageTest extends TestCase
             ->all();
 
         $this->assertSame($expected, $uris, "accountant route surface changed:\n".implode("\n", $uris));
-        $this->assertCount(52, $uris);
+        $this->assertCount(54, $uris);
     }
 
     /**

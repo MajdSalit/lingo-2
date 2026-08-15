@@ -22,7 +22,7 @@ This closes the collection. **9 HTTP endpoints + 1 documented-only WebSocket = 4
 | `GET /system/audit-logs` | **nothing** |
 | `GET /notifications` | `student_alerts` exists but is *student*-facing; no staff feed |
 | `GET /tasks`, `PUT /tasks/{id}/status` | **nothing** |
-| `POST`/`GET /system/backups` | **nothing**, and no `mysqldump` in the container |
+| `POST`/`GET /system/backups` | **nothing** |
 | `WS /ws/notifications` | not an HTTP endpoint; the contract marks it "Visual only" |
 
 **6 new tables, 1 new column.**
@@ -146,10 +146,24 @@ exercisable, and the absence of a create route is recorded as intended, not as a
 This is the one place a seeder backs a workflow table, and it is because no endpoint in
 scope can write one.
 
-### 2.6 Backups are a pure-PHP data dump, because there is no `mysqldump`
+### 2.6 Backups are a pure-PHP data dump
 
-`which mysqldump` in the app container returns nothing, and `sqlite3` is absent too. Shelling
-out is not available, and CI runs SQLite regardless.
+**Correction to an earlier draft of this section.** It claimed `mysqldump` and `sqlite3`
+were both absent from the container and made that the reason. They are not absent —
+`/usr/bin/mysqldump` and `/usr/bin/sqlite3` are both there. The original check piped `which`
+through `head -4`, and four docker-compose warning lines consumed the output, so empty output
+was read as absence. Task 6 caught it.
+
+The decision stands, for the reason that actually holds: **one technique has to cover both
+engines.** CI runs SQLite and production runs MySQL, so shelling out means two code paths,
+two escaping regimes and two sets of failure modes — and the SQLite path would be the one
+every test exercises while the MySQL path shipped unverified. A pure-PHP dump is a single
+path both drivers execute identically, which is the only arrangement in which the tests are
+evidence about production.
+
+Shelling out would also put database credentials on a command line and make the feature
+depend on a binary in the image, which is a deployment property rather than an application
+one.
 
 **Decision:** `SystemBackupService` writes a **logical, data-only** dump in pure PHP —
 every table enumerated from the schema, rows read in chunks, emitted as `INSERT` statements
@@ -168,9 +182,18 @@ restoring without re-running migrations would silently drop that protection.
 `database_backups` records every attempt including failures — a backup system that only
 records successes cannot tell you it stopped working.
 
-**Not stubbed.** The user's standing instruction is to stub only what has no table. This has
-a table and a workable implementation; the missing `mysqldump` changes the technique, not the
-feasibility.
+Two consequences recorded rather than discovered later:
+
+- **`migrations` is excluded from the dump.** The documented restore runs `migrate:fresh`
+  first, which writes that table itself; a second copy of those rows breaks the next
+  `migrate` and every rollback.
+- **The dump runs synchronously inside the request.** Fine at this data volume, but on a
+  large institute it will eventually outlive the RoadRunner request timeout, and the evidence
+  of that is a row stuck at `pending`. Queueing it is the fix — the same later decision
+  `created_by`'s nullability already anticipates.
+
+**Not stubbed.** The standing instruction is to stub only what has no table. This has a table
+and a workable implementation.
 
 ### 2.7 The contract PDF stays stubbed, and says so
 

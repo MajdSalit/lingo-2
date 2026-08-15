@@ -3,16 +3,21 @@
 namespace Tests\Feature\Accountant;
 
 use App\Enums\AuditAction;
+use App\Enums\BackupStatus;
 use App\Models\AuditLog;
 use App\Models\Branch;
+use App\Models\DatabaseBackup;
 use App\Models\Employee;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
 /**
- * GET /accountant/system/audit-logs over HTTP.
+ * The system folder over HTTP: GET /accountant/system/audit-logs, and
+ * POST + GET /accountant/system/backups.
  *
  * What the writer does is pinned in AuditLoggerTest; what is asserted here is what only
  * the HTTP layer can get wrong — the envelope, the root-level pagination block, the
@@ -51,6 +56,10 @@ class SystemEndpointsTest extends TestCase
         ]);
 
         Sanctum::actingAs($this->user);
+
+        // The backup endpoints write a real dump; faked so a suite run does not leave
+        // copies of the testing schema in storage/app.
+        Storage::fake('local');
     }
 
     private function line(array $attributes = []): AuditLog
@@ -184,5 +193,171 @@ class SystemEndpointsTest extends TestCase
         $this->app['auth']->forgetGuards();
 
         $this->getJson('/api/accountant/system/audit-logs')->assertStatus(401);
+    }
+
+    // ---- backups (endpoints 8 and 9) ----------------------------------------------------
+
+    /**
+     * What the dump itself does is pinned in SystemBackupServiceTest; what is asserted
+     * here is what only the HTTP layer can get wrong.
+     */
+    public function test_taking_a_backup_answers_201_with_the_record_of_it(): void
+    {
+        $response = $this->postJson('/api/accountant/system/backups')
+            ->assertStatus(201)
+            ->assertJsonPath('status', true)
+            ->assertJsonPath('message', 'Backup created successfully.')
+            ->assertJsonPath('data.status', BackupStatus::COMPLETED->value)
+            ->assertJsonPath('data.error', null)
+            ->assertJsonPath('data.disk', 'local')
+            // The dump is stamped with the accountant who asked for it; `created_by` is
+            // nullable for the scheduler that does not exist yet (spec §7).
+            ->assertJsonPath('data.created_by', $this->employee->id)
+            ->assertJsonPath('data.created_by_name', 'Rana Samir Haddad')
+            ->assertJsonStructure(['data' => [
+                'id', 'code', 'file_name', 'file_path', 'disk', 'file_size_bytes',
+                'status', 'error', 'table_count', 'row_count', 'created_by',
+                'created_by_name', 'created_at',
+            ]]);
+
+        $path = $response->json('data.file_path');
+
+        Storage::disk('local')->assertExists($path);
+        $this->assertStringContainsString('DATA ONLY', (string) Storage::disk('local')->get($path));
+
+        $this->assertDatabaseHas('database_backups', [
+            'id' => $response->json('data.id'),
+            'status' => BackupStatus::COMPLETED->value,
+            'created_by' => $this->employee->id,
+        ]);
+    }
+
+    /**
+     * Taking a backup is a sensitive operation and leaves a line in the trail — which is
+     * also how AuditActionCoverageTest's last exemption comes off.
+     */
+    public function test_taking_a_backup_writes_an_audit_line(): void
+    {
+        $response = $this->postJson('/api/accountant/system/backups')->assertStatus(201);
+
+        $line = AuditLog::query()->where('action', AuditAction::CREATE_BACKUP->value)->sole();
+
+        $this->assertSame('DatabaseBackups', $line->entity_name);
+        $this->assertSame((string) $response->json('data.id'), $line->entity_id);
+        $this->assertSame($this->user->id, $line->user_id);
+    }
+
+    /**
+     * A failure answers 500 rather than a cheerful 200 with `failed` buried in the
+     * payload — and the attempt is still on record, which is the whole point of the table.
+     */
+    public function test_a_failed_backup_answers_500_and_is_still_recorded(): void
+    {
+        $armed = true;
+
+        DB::listen(function ($query) use (&$armed) {
+            if ($armed && preg_match('/from [`"]branches[`"]/', $query->sql) === 1) {
+                // One shot: recording the failure is itself a query.
+                $armed = false;
+
+                throw new \RuntimeException('the disk went away mid-dump');
+            }
+        });
+
+        $response = $this->postJson('/api/accountant/system/backups')
+            ->assertStatus(500)
+            ->assertJsonPath('status', false)
+            ->assertJsonPath('data.status', BackupStatus::FAILED->value)
+            ->assertJsonPath('data.file_path', null);
+
+        $this->assertStringContainsString('the disk went away mid-dump', $response->json('message'));
+
+        $this->assertDatabaseHas('database_backups', [
+            'id' => $response->json('data.id'),
+            'status' => BackupStatus::FAILED->value,
+        ]);
+        $this->assertSame([], Storage::disk('local')->allFiles());
+    }
+
+    public function test_the_backup_list_answers_with_the_envelope_and_a_root_level_pagination_block(): void
+    {
+        $backup = DatabaseBackup::create([
+            'code' => 'BK-20260101-001', 'file_name' => 'BK-20260101-001.sql',
+            'file_path' => 'backups/BK-20260101-001.sql', 'disk' => 'local',
+            'status' => BackupStatus::COMPLETED->value, 'file_size_bytes' => 2048,
+            'table_count' => 76, 'row_count' => 1234, 'created_by' => $this->employee->id,
+        ]);
+
+        $this->getJson('/api/accountant/system/backups')
+            ->assertOk()
+            ->assertJsonPath('status', true)
+            ->assertJsonPath('message', 'Backups retrieved successfully.')
+            ->assertJsonPath('data.0.id', $backup->id)
+            ->assertJsonPath('data.0.code', 'BK-20260101-001')
+            ->assertJsonPath('data.0.row_count', 1234)
+            ->assertJsonPath('data.0.status', BackupStatus::COMPLETED->value)
+            ->assertJsonPath('pagination.total_items', 1)
+            ->assertJsonStructure(['pagination' => ['total_items', 'page_size', 'current_page', 'total_pages']]);
+    }
+
+    /**
+     * Spec §4.1: backups are institute-wide, which is two claims — another branch's
+     * backups are listed at all, AND the author's name survives. Employee carries
+     * BelongsToBranch, so an unscoped eager load would report the Aleppo accountant's
+     * dump as having no author whatsoever.
+     */
+    public function test_the_list_is_institute_wide_and_still_names_another_branch_s_author(): void
+    {
+        $theirUser = User::factory()->create([
+            'first_name' => 'Bassel', 'middle_name' => 'Nour', 'last_name' => 'Khoury',
+        ]);
+        $theirs = Employee::factory()->create([
+            'user_id' => $theirUser->id,
+            'branch_id' => $this->aleppo->id,
+        ]);
+
+        $mine = DatabaseBackup::create([
+            'code' => 'BK-20260101-001', 'file_name' => 'a.sql', 'disk' => 'local',
+            'status' => BackupStatus::COMPLETED->value, 'created_by' => $this->employee->id,
+        ]);
+        $foreign = DatabaseBackup::create([
+            'code' => 'BK-20260102-001', 'file_name' => 'b.sql', 'disk' => 'local',
+            'status' => BackupStatus::FAILED->value, 'error' => 'no space left on device',
+            'created_by' => $theirs->id,
+        ]);
+
+        $this->getJson('/api/accountant/system/backups')
+            ->assertOk()
+            // Newest first, and the failure is listed rather than hidden.
+            ->assertJsonPath('data.0.id', $foreign->id)
+            ->assertJsonPath('data.0.created_by_name', 'Bassel Nour Khoury')
+            ->assertJsonPath('data.0.error', 'no space left on device')
+            ->assertJsonPath('data.1.id', $mine->id)
+            ->assertJsonPath('pagination.total_items', 2);
+    }
+
+    /**
+     * The branch is not needed to take a backup, but an account with no employee record
+     * is not staff — and `created_by` would have nothing to point at.
+     */
+    public function test_an_account_with_no_employee_record_may_neither_take_nor_list_backups(): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->postJson('/api/accountant/system/backups')
+            ->assertStatus(403)
+            ->assertJsonPath('message', 'Unauthorized. Your account is not linked to a branch.');
+        $this->getJson('/api/accountant/system/backups')->assertStatus(403);
+
+        $this->assertDatabaseCount('database_backups', 0);
+        $this->assertSame([], Storage::disk('local')->allFiles());
+    }
+
+    public function test_the_backup_endpoints_are_behind_sanctum(): void
+    {
+        $this->app['auth']->forgetGuards();
+
+        $this->postJson('/api/accountant/system/backups')->assertStatus(401);
+        $this->getJson('/api/accountant/system/backups')->assertStatus(401);
     }
 }
