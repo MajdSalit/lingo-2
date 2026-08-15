@@ -197,11 +197,10 @@ Route::middleware('auth:sanctum')->group(function () {
  * resubmission has no representation in the current schema).
  *
  * Do not re-enable as-is: all three were broken. The route method names
- * don't exist on the controllers, PayrollApprovalService doesn't implement
- * PayrollApprovalServiceInterface (fatal on autoload), PayrollService
- * eager-loads a non-existent `teacher.user` relation, the archive PDF is
- * never written (dompdf absent), and these routes sat outside the
- * auth:sanctum group above.
+ * don't exist on the controllers, PayrollService eager-loads a non-existent
+ * `teacher.user` relation, the archive PDF is never written (dompdf absent),
+ * and these routes sat outside the auth:sanctum group above.
+ * (PayrollApprovalService not implementing its interface was fixed in 4f99766.)
  */
 // Route::get('/payrolls', [PayrollController::class, 'getMonthlyOverview']);
 
