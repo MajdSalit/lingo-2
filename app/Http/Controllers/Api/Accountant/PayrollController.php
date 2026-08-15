@@ -3,8 +3,13 @@
 namespace App\Http\Controllers\Api\Accountant;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Accountant\ActionPayrollAdvanceRequest;
+use App\Http\Requests\Accountant\StoreInstructorPayoutRequest;
+use App\Http\Requests\Accountant\StorePayrollAdvanceRequest;
 use App\Http\Resources\Accountant\ConsolidatedPayrollResource;
 use App\Http\Resources\Accountant\DeductionLogResource;
+use App\Http\Resources\Accountant\PayrollAdvanceResource;
+use App\Http\Resources\Accountant\TreasuryTransactionResource;
 use App\Interfaces\Accountant\AccountantPayrollServiceInterface;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -93,6 +98,80 @@ class PayrollController extends Controller
                 'current_page' => $page->currentPage(),
                 'total_pages' => $page->lastPage(),
             ],
+        ], 200);
+    }
+
+    public function payout(StoreInstructorPayoutRequest $request, int $id): JsonResponse
+    {
+        if (! $branchId = $this->branchId($request)) {
+            return $this->noBranchResponse();
+        }
+
+        $log = $this->payrollService->payout(
+            $id, $branchId, $request->user()->employee->id, $request->validated()
+        );
+
+        return response()->json([
+            'status' => true,
+            'message' => 'Instructor payout recorded successfully.',
+            'data' => new TreasuryTransactionResource($log),
+        ], 201);
+    }
+
+    public function timesheet(Request $request, int $id): JsonResponse
+    {
+        if (! $this->branchId($request)) {
+            return $this->noBranchResponse();
+        }
+
+        // The sheet opens on the current month when no window is asked for.
+        $validated = $request->validate([
+            'start_date' => ['nullable', 'date'],
+            'end_date' => ['nullable', 'date', 'after_or_equal:start_date'],
+        ]);
+
+        return response()->json([
+            'status' => true,
+            'message' => 'Instructor timesheet retrieved successfully.',
+            'data' => $this->payrollService->timesheet(
+                $id,
+                $validated['start_date'] ?? now()->startOfMonth()->toDateString(),
+                $validated['end_date'] ?? now()->endOfMonth()->toDateString(),
+            ),
+        ], 200);
+    }
+
+    public function storeAdvance(StorePayrollAdvanceRequest $request): JsonResponse
+    {
+        if (! $branchId = $this->branchId($request)) {
+            return $this->noBranchResponse();
+        }
+
+        $advance = $this->payrollService->requestAdvance(
+            $branchId, $request->user()->employee->id, $request->validated()
+        );
+
+        return response()->json([
+            'status' => true,
+            'message' => 'Payroll advance requested successfully.',
+            'data' => new PayrollAdvanceResource($advance),
+        ], 201);
+    }
+
+    public function actionAdvance(ActionPayrollAdvanceRequest $request, int $id): JsonResponse
+    {
+        if (! $this->branchId($request)) {
+            return $this->noBranchResponse();
+        }
+
+        $advance = $this->payrollService->actionAdvance(
+            $id, $request->user()->employee->id, $request->validated()['action']
+        );
+
+        return response()->json([
+            'status' => true,
+            'message' => 'Payroll advance actioned successfully.',
+            'data' => new PayrollAdvanceResource($advance),
         ], 200);
     }
 }

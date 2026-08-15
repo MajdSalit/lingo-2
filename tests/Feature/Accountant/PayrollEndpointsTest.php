@@ -2,12 +2,23 @@
 
 namespace Tests\Feature\Accountant;
 
+use App\Enums\AttendanceStatus;
+use App\Enums\SessionType;
+use App\Enums\TreasuryCategory;
 use App\Models\Branch;
+use App\Models\Course;
 use App\Models\Employee;
 use App\Models\EmployeeLedger;
 use App\Models\EmployeePayroll;
+use App\Models\ExchangeRate;
+use App\Models\LessonPlan;
+use App\Models\MainTreasury;
+use App\Models\Student;
+use App\Models\StudentCourse;
+use App\Models\StudentSessionReservation;
 use App\Models\Teacher;
 use App\Models\TeacherPayroll;
+use App\Models\TeacherSessionPrice;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
@@ -22,6 +33,8 @@ class PayrollEndpointsTest extends TestCase
 
     private Employee $employee;
 
+    private Teacher $teacher;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -31,9 +44,20 @@ class PayrollEndpointsTest extends TestCase
         $this->employee = Employee::factory()->create([
             'user_id' => $user->id, 'branch_id' => $this->branch->id,
         ]);
-        $teacher = Teacher::create([
-            'employee_id' => Employee::factory()->create(['branch_id' => $this->branch->id])->id,
+        $this->teacher = $teacher = Teacher::create([
+            'employee_id' => Employee::factory()->create([
+                'branch_id' => $this->branch->id,
+                'user_id' => User::factory()->create(['first_name' => 'Nour', 'last_name' => 'Sabbagh'])->id,
+            ])->id,
         ]);
+
+        // The payout and advance endpoints move real cash, and record() locks an active
+        // drawer and reads the rate before it writes anything.
+        MainTreasury::withoutGlobalScopes()->create([
+            'branch_id' => $this->branch->id, 'employee_id' => $this->employee->id,
+            'name' => 'Main drawer', 'balance' => 0,
+        ]);
+        ExchangeRate::create(['syp_new_rate' => 15000]);
 
         EmployeePayroll::withoutGlobalScopes()->create([
             'branch_id' => $this->branch->id, 'employee_id' => $this->employee->id,
@@ -137,5 +161,184 @@ class PayrollEndpointsTest extends TestCase
         $this->getJson('/api/accountant/payroll/consolidated')
             ->assertStatus(403)
             ->assertJsonPath('status', false);
+    }
+
+    public function test_paying_out_an_instructor_returns_201_and_marks_the_month_paid(): void
+    {
+        $this->postJson("/api/accountant/financials/instructors/{$this->teacher->id}/payout", [
+            'paid_syp_new' => 25000000, 'paid_usd' => 0,
+            'period_start_date' => '2026-08-01', 'period_end_date' => '2026-08-31',
+        ])
+            ->assertStatus(201)
+            ->assertJsonPath('status', true)
+            ->assertJsonPath('data.type', 'expense')
+            ->assertJsonPath('data.category', TreasuryCategory::INSTRUCTOR_PAYOUT->value)
+            ->assertJsonPath('data.total_amount_syp_new', 25000000)
+            ->assertJsonMissingPath('data.total_amount_syp_old');
+
+        $this->assertDatabaseHas('teacher_payrolls', [
+            'teacher_id' => $this->teacher->id, 'month' => 8, 'year' => 2026, 'status' => 'paid',
+        ]);
+    }
+
+    public function test_a_payout_with_an_end_date_before_the_start_is_rejected(): void
+    {
+        $this->postJson("/api/accountant/financials/instructors/{$this->teacher->id}/payout", [
+            'paid_syp_new' => 100000,
+            'period_start_date' => '2026-08-31', 'period_end_date' => '2026-08-01',
+        ])->assertStatus(422)->assertJsonValidationErrors('period_end_date');
+
+        $this->assertDatabaseCount('main_treasury_logs', 0);
+    }
+
+    public function test_the_timesheet_reports_attended_sessions_for_the_window(): void
+    {
+        TeacherSessionPrice::withoutGlobalScopes()->create([
+            'branch_id' => $this->branch->id, 'teacher_id' => $this->teacher->id,
+            'plural_session_price' => 300000, 'dual_session_price' => 500000,
+        ]);
+        $enrolment = StudentCourse::withoutGlobalScopes()->create([
+            'student_id' => Student::factory()->create()->id,
+            'course_id' => Course::factory()->create(['branch_id' => $this->branch->id])->id,
+            'branch_id' => $this->branch->id, 'start_date' => '2026-08-01',
+            'paid' => 0, 'total_price' => 1000000,
+        ]);
+        $plan = LessonPlan::create(['teacher_id' => $this->teacher->id, 'plan_date' => '2026-08-05']);
+
+        foreach ([AttendanceStatus::ATTENDED, AttendanceStatus::ATTENDED, AttendanceStatus::SCHEDULED] as $status) {
+            StudentSessionReservation::create([
+                'lesson_plan_id' => $plan->id, 'student_course_id' => $enrolment->id,
+                'session_date' => '2026-08-05 10:00:00',
+                'session_type' => SessionType::ON_SITE->value, 'attended' => $status->value,
+            ]);
+        }
+
+        $this->getJson("/api/accountant/instructors/{$this->teacher->id}/timesheet?start_date=2026-08-01&end_date=2026-08-31")
+            ->assertOk()
+            ->assertJsonPath('data.total_sessions', 2)
+            ->assertJsonPath('data.teacher_name', 'Nour Sabbagh')
+            ->assertJsonPath('data.total_earned_syp_new', 600000)
+            // Stubbed until teachers are priced per hour, but the contract requires it.
+            ->assertJsonPath('data.hourly_rate_syp_new', 600000);
+    }
+
+    public function test_requesting_an_advance_returns_201_and_moves_no_money(): void
+    {
+        $this->postJson('/api/accountant/payroll/advances', [
+            'employee_id' => $this->employee->id, 'amount' => 1500000, 'reason' => 'Emergency',
+        ])
+            ->assertStatus(201)
+            ->assertJsonPath('data.status', 'pending')
+            ->assertJsonPath('data.amount_syp_new', 1500000)
+            ->assertJsonPath('data.recipient_name', 'Rana Haddad')
+            ->assertJsonPath('data.actioned_at', null);
+
+        // Asking is not paying.
+        $this->assertDatabaseCount('main_treasury_logs', 0);
+    }
+
+    public function test_an_advance_naming_neither_a_staff_member_nor_a_teacher_is_rejected(): void
+    {
+        $this->postJson('/api/accountant/payroll/advances', ['amount' => 1500000, 'reason' => 'Emergency'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['employee_id', 'teacher_id']);
+    }
+
+    public function test_a_zero_advance_is_rejected(): void
+    {
+        $this->postJson('/api/accountant/payroll/advances', [
+            'employee_id' => $this->employee->id, 'amount' => 0, 'reason' => 'Nothing',
+        ])->assertStatus(422)->assertJsonValidationErrors('amount');
+    }
+
+    public function test_approving_an_advance_takes_the_cash_out_of_the_drawer(): void
+    {
+        $id = $this->postJson('/api/accountant/payroll/advances', [
+            'employee_id' => $this->employee->id, 'amount' => 1500000, 'reason' => 'Emergency',
+        ])->json('data.id');
+
+        $this->putJson("/api/accountant/payroll/advances/{$id}/action", ['action' => 'approve'])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'approved')
+            ->assertJsonPath('data.actioned_by', $this->employee->id);
+
+        $this->assertDatabaseHas('main_treasury_logs', [
+            'category' => TreasuryCategory::PAYROLL_ADVANCE->value,
+            'transaction_type' => 'expense',
+            'source_type' => 'payroll_advances', 'source_id' => $id,
+        ]);
+        $this->assertSame(-1500000.0, (float) MainTreasury::withoutGlobalScopes()->first()->balance);
+    }
+
+    public function test_rejecting_an_advance_leaves_the_drawer_alone(): void
+    {
+        $id = $this->postJson('/api/accountant/payroll/advances', [
+            'employee_id' => $this->employee->id, 'amount' => 1500000, 'reason' => 'Emergency',
+        ])->json('data.id');
+
+        $this->putJson("/api/accountant/payroll/advances/{$id}/action", ['action' => 'reject'])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'rejected');
+
+        $this->assertDatabaseCount('main_treasury_logs', 0);
+    }
+
+    public function test_an_advance_cannot_be_actioned_twice_over_http(): void
+    {
+        $id = $this->postJson('/api/accountant/payroll/advances', [
+            'employee_id' => $this->employee->id, 'amount' => 1500000, 'reason' => 'Emergency',
+        ])->json('data.id');
+
+        $this->putJson("/api/accountant/payroll/advances/{$id}/action", ['action' => 'approve'])->assertOk();
+        $this->putJson("/api/accountant/payroll/advances/{$id}/action", ['action' => 'approve'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('advance');
+
+        // One request, one withdrawal.
+        $this->assertDatabaseCount('main_treasury_logs', 1);
+    }
+
+    public function test_an_unrecognised_action_is_refused_rather_than_treated_as_a_rejection(): void
+    {
+        $id = $this->postJson('/api/accountant/payroll/advances', [
+            'employee_id' => $this->employee->id, 'amount' => 1500000, 'reason' => 'Emergency',
+        ])->json('data.id');
+
+        $this->putJson("/api/accountant/payroll/advances/{$id}/action", ['action' => 'cancel'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('action');
+
+        $this->assertDatabaseHas('payroll_advances', ['id' => $id, 'status' => 'pending']);
+    }
+
+    public function test_advancing_money_bumps_the_version_counter_so_the_cached_sheet_is_orphaned(): void
+    {
+        Cache::flush();
+
+        $this->getJson('/api/accountant/payroll/consolidated?month=8&year=2026')->assertOk();
+        $branch = $this->branch->id;
+        $this->assertTrue(Cache::has("payroll_consolidated_v1_{$branch}_8_2026"));
+
+        $id = $this->postJson('/api/accountant/payroll/advances', [
+            'employee_id' => $this->employee->id, 'amount' => 1500000, 'reason' => 'Emergency',
+        ])->json('data.id');
+        $this->assertSame(2, (int) Cache::get('payroll_version'));
+
+        $this->putJson("/api/accountant/payroll/advances/{$id}/action", ['action' => 'approve'])->assertOk();
+        $this->assertSame(3, (int) Cache::get('payroll_version'));
+
+        $this->getJson('/api/accountant/payroll/consolidated?month=8&year=2026')->assertOk();
+        $this->assertTrue(Cache::has("payroll_consolidated_v3_{$branch}_8_2026"));
+    }
+
+    public function test_an_accountant_with_no_branch_cannot_move_payroll_money(): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->postJson('/api/accountant/payroll/advances', [
+            'employee_id' => $this->employee->id, 'amount' => 1500000, 'reason' => 'Emergency',
+        ])->assertStatus(403)->assertJsonPath('status', false);
+
+        $this->assertDatabaseCount('payroll_advances', 0);
     }
 }

@@ -181,6 +181,10 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/payroll/consolidated', [AccountantPayrollController::class, 'consolidated']);
         Route::post('/payroll/consolidated/submit-for-approval', [AccountantPayrollController::class, 'submit']);
         Route::get('/payroll/deductions-log', [AccountantPayrollController::class, 'deductions']);
+        Route::post('/financials/instructors/{id}/payout', [AccountantPayrollController::class, 'payout']);
+        Route::get('/instructors/{id}/timesheet', [AccountantPayrollController::class, 'timesheet']);
+        Route::post('/payroll/advances', [AccountantPayrollController::class, 'storeAdvance']);
+        Route::put('/payroll/advances/{id}/action', [AccountantPayrollController::class, 'actionAdvance']);
     });
 
 });
