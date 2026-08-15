@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\Accountant\InventoryController;
 use App\Http\Controllers\Api\Accountant\PayrollController as AccountantPayrollController;
 use App\Http\Controllers\Api\Accountant\ShipmentController;
 use App\Http\Controllers\Api\Accountant\StudentFinanceController;
+use App\Http\Controllers\Api\Accountant\SystemController;
 use App\Http\Controllers\Api\Accountant\TreasuryController;
 use App\Http\Controllers\Api\Accountant\UserController as AccountantUserController;
 use App\Http\Controllers\Api\Admin\CourseController;
@@ -226,6 +227,12 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/shipments', [ShipmentController::class, 'index']);
         Route::post('/shipments', [ShipmentController::class, 'store']);
         Route::put('/shipments/{id}/status', [ShipmentController::class, 'updateStatus']);
+
+        // System administration (phase 3). Read-only: the trail is written by
+        // AuditLogger from inside the operations it describes, never through an
+        // endpoint (spec §2.3). Scoped to the caller's branch plus the branchless
+        // rows a console or scheduled operation leaves behind (spec §4.1).
+        Route::get('/system/audit-logs', [SystemController::class, 'auditLogs']);
     });
 
 });

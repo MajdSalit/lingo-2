@@ -72,6 +72,13 @@ class DatabaseSeeder extends Seeder
             InventoryItemSeeder::class,               // Catalogue + branches.is_main_warehouse
             InventoryStockSeeder::class,              // Depends on InventoryItems, Branches
 
+            // Accountant Phase 3 (courses & the accountant's inbox) — after CourseSeeder,
+            // EmployeeSeeder, TeacherCourseSeeder and HolidaySeeder: a batch needs a
+            // course, an instructor booked on it, an employee to have opened it, and the
+            // holidays its generated timetable skips.
+            CourseBatchSeeder::class,                 // courses.capacity + batches + their sessions
+            StaffTaskSeeder::class,                   // Depends on Branches, Employees, role_user
+
             PayrollSeeder::class,                    // employee_payrolls + teacher_payrolls
             ReservationFineSeeder::class,            // Depends on Sessions
             MonthlyTeacherQuotaSeeder::class,

@@ -14,6 +14,8 @@ use App\Decorators\Accountant\ShipmentService\CachedShipmentService;
 use App\Decorators\Accountant\ShipmentService\LoggedShipmentService;
 use App\Decorators\Accountant\StudentFinanceService\CachedStudentFinanceService;
 use App\Decorators\Accountant\StudentFinanceService\LoggedStudentFinanceService;
+use App\Decorators\Accountant\SystemService\CachedSystemService;
+use App\Decorators\Accountant\SystemService\LoggedSystemService;
 use App\Decorators\Accountant\TreasuryService\CachedTreasuryService;
 use App\Decorators\Accountant\TreasuryService\LoggedTreasuryService;
 use App\Decorators\Admin\CourseService\CachedCourseService;
@@ -52,6 +54,7 @@ use App\Interfaces\Accountant\FinancialReportServiceInterface;
 use App\Interfaces\Accountant\InventoryServiceInterface;
 use App\Interfaces\Accountant\ShipmentServiceInterface;
 use App\Interfaces\Accountant\StudentFinanceServiceInterface;
+use App\Interfaces\Accountant\SystemServiceInterface;
 use App\Interfaces\Accountant\TreasuryServiceInterface;
 use App\Interfaces\Admin\CourseServiceInterface;
 use App\Interfaces\Admin\EmployeeServiceInterface;
@@ -84,6 +87,7 @@ use App\Services\Accountant\FinancialReportService;
 use App\Services\Accountant\InventoryService;
 use App\Services\Accountant\ShipmentService;
 use App\Services\Accountant\StudentFinanceService;
+use App\Services\Accountant\SystemService;
 use App\Services\Accountant\TreasuryService;
 use App\Services\Admin\CourseService;
 use App\Services\Admin\EmployeeService;
@@ -302,6 +306,16 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(ShipmentServiceInterface::class, function ($app) {
             return new LoggedShipmentService(
                 new CachedShipmentService($app->make(ShipmentService::class))
+            );
+        });
+
+        // The one read-only pipeline, and the one whose cache counter is bumped from
+        // outside it: audit_logs is written by AuditLogger, which is undecorated,
+        // needs no binding of its own, and increments `audit_version` itself (spec
+        // §5). CachedSystemService reads that same constant.
+        $this->app->bind(SystemServiceInterface::class, function ($app) {
+            return new LoggedSystemService(
+                new CachedSystemService($app->make(SystemService::class))
             );
         });
     }

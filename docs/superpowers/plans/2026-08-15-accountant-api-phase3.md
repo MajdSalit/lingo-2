@@ -84,8 +84,12 @@ unseeded ones to its `$skip` list with a comment, as Phase 2 did.
 `InventoryMovementService`.
 
 ```php
-public function record(string $action, string $entityName, ?string $entityId = null, array $metadata = []): AuditLog
+public function record(string $action, string $entityName, ?string $entityId = null, array $metadata = []): ?AuditLog
 ```
+
+**Nullable return**, settled in Task 2: "never throws" and "always returns a model" are
+mutually exclusive — a swallowed failure has no row to hand back. **Task 3 must not
+dereference the result without a null check.**
 
 - resolves actor from `auth()->user()` and their `employee` (both nullable — a console
   caller has neither)
@@ -93,6 +97,10 @@ public function record(string $action, string $entityName, ?string $entityId = n
 - bumps `audit_version` itself (spec §5): it is undecorated, so no Cached layer will do it
 - **never throws into its caller.** An audit write that fails must not roll back the money
   operation it was describing. Catch, log to the file channel, continue — and test that.
+  **Catch `\Throwable`, not `\Exception`.** Verified during Task 1: an action outside the
+  `AuditAction` enum throws `ValueError`, which is an `Error`, not an `Exception` — so a
+  `catch (\Exception)` guard lets exactly the most likely failure escape into the money
+  path it was supposed to protect.
 
 Then `SystemServiceInterface` + `SystemService::auditLogs(array $filters, int $perPage)`,
 filtering `userId` and `action`, branch-scoped per §4.1, newest first. Controller, resource,
@@ -133,7 +141,12 @@ decorators, binding.
   (`RefreshDatabase` already holds a transaction), so write it from the call site.
   - resolve course by id or code, instructor by `instructorId` **or** `instructorName`
   - reject an empty or invalid `scheduleDays` — an empty schedule generates nothing and
-    would report success
+    would report success. **Do not validate against `App\Enums\DayOfWeek`**: the contract
+    sends `SUN`/`TUE`/`THU` and that enum holds `'Monday'`-style names, so reusing it would
+    reject every valid payload. `CourseBatchSeeder` already carries the code → Carbon
+    `dayOfWeek` map; reuse or lift that.
+  - note `lesson_plans.plan_date` is a **string** column, not a date. Any comparison on it
+    is a string comparison — a live instance of ground rule 5. Write `Y-m-d`.
   - generation skips `holidays` (branch-scoped rows **and** institute-wide `NULL` ones)
   - each session gets its `lesson_plans` row, linked
 - `contractPdf(int $courseId): array` — stubbed exactly like

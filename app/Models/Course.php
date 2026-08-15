@@ -71,4 +71,10 @@ class Course extends Model
     {
         return $this->hasMany(CourseSessionRenewRequest::class);
     }
+
+    /** The cohorts running this course. Occupancy is reported per course, not per batch. */
+    public function batches(): HasMany
+    {
+        return $this->hasMany(CourseBatch::class);
+    }
 }

@@ -52,4 +52,10 @@ class Teacher extends Model
     {
         return $this->hasMany(TeacherPayroll::class, 'teacher_id');
     }
+
+    /** The cohorts this instructor was booked to teach. */
+    public function batches(): HasMany
+    {
+        return $this->hasMany(CourseBatch::class, 'teacher_id');
+    }
 }

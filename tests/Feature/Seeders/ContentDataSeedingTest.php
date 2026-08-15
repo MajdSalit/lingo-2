@@ -49,6 +49,10 @@ class ContentDataSeedingTest extends TestCase
             // levels those paths act on *are* seeded, and are checked above.
             'inventory_supply_requests', 'shipments', 'shipment_items',
             'inventory_adjustments', 'inventory_physical_counts', 'student_deliverables',
+            // Same reasoning for Phase 3 (spec §2.3, §2.4, §2.6): audit lines, staff
+            // notifications and backup records are produced by the write paths under
+            // test. staff_tasks IS seeded, because no endpoint in this API creates one.
+            'audit_logs', 'staff_notifications', 'database_backups',
         ];
 
         $empty = [];
