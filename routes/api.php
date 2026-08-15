@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\Accountant\BootstrapController;
 use App\Http\Controllers\Api\Accountant\CertificateController;
 use App\Http\Controllers\Api\Accountant\ExchangeRateController;
 use App\Http\Controllers\Api\Accountant\FinancialReportController;
+use App\Http\Controllers\Api\Accountant\InventoryController;
 // Aliased: App\Http\Controllers\Api\Admin\PayrollController already owns the bare name below.
 use App\Http\Controllers\Api\Accountant\PayrollController as AccountantPayrollController;
 use App\Http\Controllers\Api\Accountant\StudentFinanceController;
@@ -16,8 +17,6 @@ use App\Http\Controllers\Api\Admin\HomePageController;
 use App\Http\Controllers\Api\Admin\InstituteController;
 use App\Http\Controllers\Api\Admin\LanguageController;
 use App\Http\Controllers\Api\Admin\LibraryController;
-use App\Http\Controllers\Api\Admin\PayrollApprovalController;
-use App\Http\Controllers\Api\Admin\PayrollController;
 use App\Http\Controllers\Api\Admin\ProfileController;
 use App\Http\Controllers\Api\Admin\RemovedUserController;
 use App\Http\Controllers\Api\Admin\StudentController;
@@ -194,6 +193,18 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/reports/financial/summary', [FinancialReportController::class, 'summary']);
         Route::get('/reports/branches/comparison', [FinancialReportController::class, 'comparison']);
         Route::post('/reports/export', [FinancialReportController::class, 'export']);
+
+        // Inventory & shipping (phase 2). The two reads are open to every branch,
+        // because looking at another location's shelf is the point of them; the
+        // supply-request writes are fenced by branch inside the service (spec §2.2).
+        Route::get('/inventory/main', [InventoryController::class, 'main']);
+        Route::get('/inventory/branch/{branchId}', [InventoryController::class, 'branch']);
+        Route::post('/inventory/requests', [InventoryController::class, 'storeRequest']);
+        // Before /{id}: registered the other way round, 'action' would be captured as an
+        // id and every approval would be routed to the editor.
+        Route::put('/inventory/requests/{id}/action', [InventoryController::class, 'actionRequest']);
+        Route::put('/inventory/requests/{id}', [InventoryController::class, 'updateRequest']);
+        Route::delete('/inventory/requests/{id}', [InventoryController::class, 'cancelRequest']);
     });
 
 });

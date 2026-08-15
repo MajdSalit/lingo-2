@@ -43,6 +43,12 @@ class ContentDataSeedingTest extends TestCase
         $skip = [
             'migrations', 'password_reset_tokens', 'failed_jobs', 'personal_access_tokens',
             'sessions', 'cache', 'cache_locks', 'jobs', 'job_batches',
+            // The inventory workflow tables are deliberately left unseeded (Phase 2 spec
+            // §6): they are the write paths under test, and seeding them would let a
+            // broken one hide behind plausible read output. The catalogue and the stock
+            // levels those paths act on *are* seeded, and are checked above.
+            'inventory_supply_requests', 'shipments', 'shipment_items',
+            'inventory_adjustments', 'inventory_physical_counts', 'student_deliverables',
         ];
 
         $empty = [];

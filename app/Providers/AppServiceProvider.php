@@ -45,6 +45,7 @@ use App\Decorators\Student\StudentToolsService\LoggedStudentToolsService;
 use App\Interfaces\Accountant\AccountantPayrollServiceInterface;
 use App\Interfaces\Accountant\ExchangeRateServiceInterface;
 use App\Interfaces\Accountant\FinancialReportServiceInterface;
+use App\Interfaces\Accountant\InventoryServiceInterface;
 use App\Interfaces\Accountant\StudentFinanceServiceInterface;
 use App\Interfaces\Accountant\TreasuryServiceInterface;
 use App\Interfaces\Admin\CourseServiceInterface;
@@ -75,6 +76,7 @@ use App\Interfaces\Student\StudentToolsServiceInterface;
 use App\Services\Accountant\AccountantPayrollService;
 use App\Services\Accountant\ExchangeRateService;
 use App\Services\Accountant\FinancialReportService;
+use App\Services\Accountant\InventoryService;
 use App\Services\Accountant\StudentFinanceService;
 use App\Services\Accountant\TreasuryService;
 use App\Services\Admin\CourseService;
@@ -272,6 +274,13 @@ class AppServiceProvider extends ServiceProvider
                 new CachedFinancialReportService($app->make(FinancialReportService::class))
             );
         });
+
+        // TEMPORARY — Task 3 of the inventory phase. A plain binding so InventoryController
+        // can resolve its interface before the decorators exist. Task 8 REPLACES this line
+        // with the Logged(Cached(Base)) pipeline every other Accountant service uses, and
+        // removes InventoryServiceInterface from AccountantRouteCoverageTest's
+        // NOT_YET_DECORATED list at the same time.
+        $this->app->bind(InventoryServiceInterface::class, InventoryService::class);
     }
 
     public function boot(): void

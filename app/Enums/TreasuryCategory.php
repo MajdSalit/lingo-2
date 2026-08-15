@@ -13,6 +13,10 @@ enum TreasuryCategory: string
     case FINES = 'fines';
     case INSTRUCTOR_PAYOUT = 'instructor_payout';
     case PAYROLL_ADVANCE = 'payroll_advance';
+    // The carrier's fee, booked as an expense at the source branch when a shipment is
+    // dispatched. main_treasury_logs.category is a plain nullable string with no DB
+    // constraint, so adding a case here is a code-only change.
+    case SHIPPING = 'shipping';
 
     public static function values(): array
     {

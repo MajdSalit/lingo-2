@@ -73,4 +73,10 @@ class Student extends Model
     {
         return $this->hasMany(StudentBlacklist::class);
     }
+
+    /** Books, certificates and workbooks collected — the returnable ones are loans. */
+    public function deliverables()
+    {
+        return $this->hasMany(StudentDeliverable::class);
+    }
 }

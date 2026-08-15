@@ -1,0 +1,555 @@
+<?php
+
+namespace App\Services\Accountant;
+
+use App\Enums\ShipmentStatus;
+use App\Enums\ShipmentTransferType;
+use App\Enums\SupplyRequestStatus;
+use App\Exceptions\Accountant\AccountantApiException;
+use App\Interfaces\Accountant\InventoryServiceInterface;
+use App\Models\Branch;
+use App\Models\InventoryAdjustment;
+use App\Models\InventoryItem;
+use App\Models\InventoryStock;
+use App\Models\InventorySupplyRequest;
+use App\Models\Shipment;
+use App\Models\ShipmentItem;
+use App\Models\StudentDeliverable;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use Override;
+use RuntimeException;
+
+/**
+ * The stock reads, the supply-request workflow, adjustments, reconciliation and student
+ * claims. Shipments live in ShipmentService; the two share InventoryMovementService,
+ * which is the only thing in the codebase allowed to write inventory_stocks.quantity.
+ *
+ * Task 3 implemented the two read endpoints and Task 4 the supply-request workflow.
+ * The rest of the interface is declared and throws until its own task fills it in — see
+ * the interface for why the signatures are fixed this early.
+ */
+class InventoryService implements InventoryServiceInterface
+{
+    /**
+     * The contract's 409 body, verbatim: "the operation cannot be carried out because the
+     * request is no longer pending". One string for all three guarded operations — edit,
+     * cancel and action are refused for exactly the same reason.
+     */
+    private const NOT_PENDING_MESSAGE = 'لا يمكن تنفيذ العملية لأن الطلب لم يعد قيد الانتظار.';
+
+    /**
+     * {@inheritDoc}
+     */
+    #[Override]
+    public function mainStock(): array
+    {
+        // Branch does not use BelongsToBranch, so this genuinely searches every branch —
+        // which is the point: the caller is usually sitting at a different one.
+        $main = Branch::where('is_main_warehouse', true)->first();
+
+        if (! $main) {
+            // Same treatment TreasuryService::record() gives a missing exchange rate: an
+            // install that has not been configured is reported as a 422 the caller can
+            // read, not a 500 whose message production swallows. Nothing in the API can
+            // set this flag, so the fix is a seeder run, not a retry.
+            throw ValidationException::withMessages([
+                'branch' => 'No branch is flagged as the main warehouse. Inventory cannot be reported until one is.',
+            ]);
+        }
+
+        $items = $this->stockRows($main->id);
+
+        // A datetime column compared against dates loses everything after 00:00:00 on the
+        // closing day — four separate Phase 1 numbers were quietly short by a day of
+        // takings. endOfMonth() carries 23:59:59.999999, so the last shipment of the month
+        // is inside the window.
+        $start = now()->startOfMonth();
+        $end = now()->endOfMonth();
+
+        return [
+            'stats' => [
+                // Derived from the same rows the response lists, not from a second
+                // SUM() query. Two numbers computed two ways are two numbers that can
+                // disagree, and the list is the one the accountant is looking at.
+                'total_main_stock' => (int) $items->sum('quantity'),
+                'dispatched_to_branches_this_month' => (int) ShipmentItem::query()
+                    // whereHas, not a join: shipments soft-deletes, and the relation
+                    // applies that filter for us. A raw join would silently count the
+                    // lines of a withdrawn shipment.
+                    ->whereHas('shipment', fn ($query) => $query
+                        ->where('source_branch_id', $main->id)
+                        ->whereNotNull('dispatched_at')
+                        ->where('dispatched_at', '>=', $start)
+                        ->where('dispatched_at', '<=', $end))
+                    ->sum('quantity'),
+                'pending_branch_requests' => InventorySupplyRequest::query()
+                    ->where('source_branch_id', $main->id)
+                    ->where('status', SupplyRequestStatus::PENDING->value)
+                    ->count(),
+                // Spec §4.1 defines this as `quantity <= min_quantity`, which also counts
+                // a shelf that has hit zero. Deliberate: an empty shelf is the loudest
+                // possible restock alert, and this is the alert count, not the
+                // InventoryStock::status bucket (which reports zero as out_of_stock).
+                'low_stock_alerts' => $items
+                    ->filter(fn (InventoryStock $stock) => $stock->quantity <= $stock->min_quantity)
+                    ->count(),
+            ],
+            'items' => $items,
+        ];
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    #[Override]
+    public function branchStock(int $branchId): array
+    {
+        // Existence only — there is deliberately no ownership check. Reads are
+        // cross-branch by design (spec §2.2); it is the writes that are fenced.
+        // findOrFail keeps an unknown branch a 404 instead of an empty, plausible page of
+        // zeros that reads as "this branch holds nothing".
+        $branch = Branch::findOrFail($branchId);
+
+        $items = $this->stockRows($branch->id);
+
+        return [
+            'stats' => [
+                'total_items' => (int) $items->sum('quantity'),
+                // Strictly above zero: an empty shelf is counted once, under
+                // out_of_stock_count, not twice. This matches InventoryStock::status,
+                // which tests quantity <= 0 first.
+                'low_stock_count' => $items
+                    ->filter(fn (InventoryStock $stock) => $stock->quantity > 0
+                        && $stock->quantity <= $stock->min_quantity)
+                    ->count(),
+                'out_of_stock_count' => $items
+                    ->filter(fn (InventoryStock $stock) => $stock->quantity <= 0)
+                    ->count(),
+                // Real, not stubbed (spec §2.8): a loan is an unreturned claim of a
+                // returnable item. withTrashed() on the catalogue side so retiring an
+                // item does not make the copies students are still holding disappear
+                // from the count.
+                'active_loans_count' => StudentDeliverable::query()
+                    ->where('branch_id', $branch->id)
+                    ->whereNull('returned_at')
+                    ->whereHas('item', fn ($query) => $query->withTrashed()->where('is_returnable', true))
+                    ->count(),
+            ],
+            'items' => $items,
+        ];
+    }
+
+    // ---- Task 4: supply requests -------------------------------------------------------
+
+    /**
+     * {@inheritDoc}
+     */
+    #[Override]
+    public function createRequest(array $data, int $branchId, int $employeeId): InventorySupplyRequest
+    {
+        // Spec §2.2: you request stock FOR yourself. A request aimed at somebody else's
+        // branch would have that branch receiving units it never asked for, and its own
+        // accountant — the only one allowed to edit or cancel it — could do neither.
+        if ((int) ($data['targetBranchId'] ?? 0) !== $branchId) {
+            throw AccountantApiException::forbidden(
+                'Unauthorized. You may only request stock for your own branch.'
+            );
+        }
+
+        $item = $this->resolveRequestedItem($data);
+        $source = $this->resolveSourceBranch($data, $branchId);
+
+        return DB::transaction(function () use ($data, $branchId, $employeeId, $item, $source) {
+            $supplyRequest = InventorySupplyRequest::create([
+                // `code` is unique and NOT NULL, but the contract's value is derived from
+                // the row id, which does not exist until the insert has run. The
+                // placeholder is rewritten two lines down and, because both writes are in
+                // one transaction, is never visible to anyone.
+                'code' => 'REQ-'.Str::uuid(),
+                'inventory_item_id' => $item->id,
+                // The typed text rather than the catalogue title: the audit trail should
+                // show what was asked for even when the match was approximate.
+                'item_title' => $data['itemTitle'] ?? $item->title,
+                'source_branch_id' => $source->id,
+                'target_branch_id' => $branchId,
+                'requested_qty' => (int) $data['requestedQty'],
+                'status' => SupplyRequestStatus::PENDING->value,
+                'reason' => $data['reason'] ?? null,
+                'requested_by' => $employeeId,
+            ]);
+
+            $supplyRequest->update(['code' => 'REQ-'.$supplyRequest->id]);
+
+            return $this->withContext($supplyRequest);
+        });
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    #[Override]
+    public function updateRequest(int $id, array $data, int $branchId): InventorySupplyRequest
+    {
+        $supplyRequest = $this->pendingRequestFor(
+            $id, $branchId, 'target_branch_id',
+            'Unauthorized. Only the branch that raised this request may edit it.'
+        );
+
+        $changes = [];
+
+        if (isset($data['itemId']) || isset($data['itemTitle'])) {
+            $item = $this->resolveRequestedItem($data);
+            $changes['inventory_item_id'] = $item->id;
+            $changes['item_title'] = $data['itemTitle'] ?? $item->title;
+        }
+
+        if (isset($data['requestedQty'])) {
+            $changes['requested_qty'] = (int) $data['requestedQty'];
+        }
+
+        // array_key_exists, not isset: clearing the reason is an edit like any other.
+        if (array_key_exists('reason', $data)) {
+            $changes['reason'] = $data['reason'];
+        }
+
+        $supplyRequest->update($changes);
+
+        return $this->withContext($supplyRequest);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    #[Override]
+    public function cancelRequest(int $id, int $branchId): InventorySupplyRequest
+    {
+        $supplyRequest = $this->pendingRequestFor(
+            $id, $branchId, 'target_branch_id',
+            'Unauthorized. Only the branch that raised this request may cancel it.'
+        );
+
+        // Both writes or neither. A row soft-deleted while still reading `pending` would
+        // come back as a live pending request nobody intends to fulfil the moment anyone
+        // restored it.
+        return DB::transaction(function () use ($supplyRequest) {
+            $supplyRequest->update(['status' => SupplyRequestStatus::CANCELLED->value]);
+            $supplyRequest->delete();
+
+            return $this->withContext($supplyRequest);
+        });
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    #[Override]
+    public function actionRequest(int $id, array $data, int $branchId, int $employeeId): InventorySupplyRequest
+    {
+        $supplyRequest = $this->pendingRequestFor(
+            $id, $branchId, 'source_branch_id',
+            'Unauthorized. Only the branch asked to fulfil this request may action it.'
+        );
+
+        $approving = ($data['action'] ?? null) === 'approve';
+
+        // The approval and the shipment it generates are one fact (spec §4.3). Written
+        // apart, a failure between them leaves either a request marked approved that
+        // nothing will ever ship, or a shipment nobody authorised. Note that a MISSING
+        // wrapper here would still pass every test — RefreshDatabase already holds a
+        // transaction — so this is written from the call site, not from a red test.
+        return DB::transaction(function () use ($supplyRequest, $data, $employeeId, $approving) {
+            if (! $approving) {
+                $supplyRequest->update([
+                    'status' => SupplyRequestStatus::REJECTED->value,
+                    'rejection_reason' => $data['rejectionReason'],
+                    'actioned_by' => $employeeId,
+                    'actioned_at' => now(),
+                ]);
+
+                return $this->withContext($supplyRequest);
+            }
+
+            // The fulfiller may send fewer than were asked for; sending exactly what was
+            // asked for is the common case and needs no key in the body.
+            $approvedQty = (int) ($data['approvedQty'] ?? $supplyRequest->requested_qty);
+
+            $supplyRequest->update([
+                'status' => SupplyRequestStatus::APPROVED->value,
+                'approved_qty' => $approvedQty,
+                'actioned_by' => $employeeId,
+                'actioned_at' => now(),
+            ]);
+
+            // Hand the resource the shipment that was just created instead of letting it
+            // lazy-load one: `shipmentId` is the half of this response the caller acts on.
+            $supplyRequest->setRelation(
+                'shipment',
+                $this->openShipmentFor($supplyRequest, $approvedQty, $employeeId)
+            );
+
+            return $this->withContext($supplyRequest);
+        });
+    }
+
+    // ---- Task 6: adjustments & reconciliation ------------------------------------------
+
+    /**
+     * {@inheritDoc}
+     */
+    #[Override]
+    public function adjust(array $data, int $branchId, int $employeeId): InventoryAdjustment
+    {
+        throw new RuntimeException('Not implemented until Task 6.');
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    #[Override]
+    public function reconciliation(int $branchId): Collection
+    {
+        throw new RuntimeException('Not implemented until Task 6.');
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    #[Override]
+    public function applyReconciliation(array $data, int $branchId, int $employeeId): int
+    {
+        throw new RuntimeException('Not implemented until Task 6.');
+    }
+
+    // ---- Task 7: student deliverables --------------------------------------------------
+
+    /**
+     * {@inheritDoc}
+     */
+    #[Override]
+    public function claimDeliverable(int $studentId, array $data, int $branchId, int $employeeId): StudentDeliverable
+    {
+        throw new RuntimeException('Not implemented until Task 7.');
+    }
+
+    // ---- internals ---------------------------------------------------------------------
+
+    /**
+     * The request row an operation may act on, with all three refusals in the order that
+     * keeps them safe.
+     *
+     * 404 first (the row must exist), then 403, then 409. The branch check runs before
+     * anything is written and before the state is disclosed, so a caller from a third
+     * branch learns only that the id exists. This ordering is the direct lesson of the
+     * Phase 1 close() bug, which accepted a foreign branch's id, answered 201, and
+     * permanently burned that drawer's one closure slot.
+     *
+     * $ownerColumn is the side of the transfer the operation belongs to: the raiser
+     * (`target_branch_id`) edits and cancels, the fulfiller (`source_branch_id`) actions.
+     */
+    private function pendingRequestFor(
+        int $id,
+        int $branchId,
+        string $ownerColumn,
+        string $forbiddenMessage
+    ): InventorySupplyRequest {
+        $supplyRequest = InventorySupplyRequest::findOrFail($id);
+
+        if ((int) $supplyRequest->{$ownerColumn} !== $branchId) {
+            throw AccountantApiException::forbidden($forbiddenMessage);
+        }
+
+        if ($supplyRequest->status !== SupplyRequestStatus::PENDING) {
+            // 409, not 422: the body is fine, the row's state is what refuses. The
+            // contract pins both the code and this message.
+            throw AccountantApiException::conflict(self::NOT_PENDING_MESSAGE);
+        }
+
+        return $supplyRequest;
+    }
+
+    /**
+     * The catalogue row an `itemId` parameter names — an integer primary key or the human
+     * SKU held in `code` (spec §2.6), because the frontend was written against a mock
+     * whose ids are strings like 'MN-BK-101'.
+     *
+     * Shared with the adjustment and claim paths of Tasks 6 and 7; keep it general.
+     *
+     * A digits-only reference is tried as an id first and then as a code, so a catalogue
+     * that one day carries a purely numeric SKU still resolves. The failure is 422 rather
+     * than 404 because the value arrived in a request body, alongside the other fields
+     * that report their problems that way.
+     */
+    private function resolveItem(int|string $ref): InventoryItem
+    {
+        $item = null;
+
+        if (is_int($ref) || ctype_digit((string) $ref)) {
+            $item = InventoryItem::find((int) $ref);
+        }
+
+        $item ??= InventoryItem::where('code', (string) $ref)->first();
+
+        if (! $item) {
+            throw ValidationException::withMessages([
+                'itemId' => "No inventory item matches \"{$ref}\".",
+            ]);
+        }
+
+        return $item;
+    }
+
+    /**
+     * The catalogue row a supply-request body names, by `itemId` or by `itemTitle`.
+     *
+     * Spec §3.4: the contract's POST sends free text, but a request that cannot be linked
+     * to a catalogue row can never move a unit of anything — approving it would generate
+     * a shipment line pointing at nothing. So an unmatched title is a 422, not a row.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function resolveRequestedItem(array $data): InventoryItem
+    {
+        if (isset($data['itemId'])) {
+            return $this->resolveItem($data['itemId']);
+        }
+
+        $title = trim((string) ($data['itemTitle'] ?? ''));
+
+        $item = InventoryItem::where('title', $title)->first();
+
+        if (! $item) {
+            throw ValidationException::withMessages([
+                'itemTitle' => "No catalogue item is titled \"{$title}\". Send itemId instead, or add the item to the catalogue first.",
+            ]);
+        }
+
+        return $item;
+    }
+
+    /**
+     * Who is being asked to fulfil the request. The contract's body names nobody: in
+     * practice a branch asks the warehouse, so that is the default.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function resolveSourceBranch(array $data, int $targetBranchId): Branch
+    {
+        $source = isset($data['sourceBranchId'])
+            ? Branch::find((int) $data['sourceBranchId'])
+            : Branch::where('is_main_warehouse', true)->first();
+
+        if (! $source) {
+            throw ValidationException::withMessages([
+                'sourceBranchId' => isset($data['sourceBranchId'])
+                    ? 'The branch asked to fulfil this request does not exist.'
+                    : 'No branch is flagged as the main warehouse, so there is nobody to fulfil this request.',
+            ]);
+        }
+
+        if ($source->id === $targetBranchId) {
+            throw ValidationException::withMessages([
+                'sourceBranchId' => 'A branch cannot request stock from itself.',
+            ]);
+        }
+
+        return $source;
+    }
+
+    /**
+     * The pending shipment an approval generates (spec §4.3).
+     *
+     * Nothing moves yet: dispatch is a separate decision taken in ShipmentService, and it
+     * is dispatch — not approval — that touches stock. So no availability check belongs
+     * here; the warehouse is free to approve today what it will pick tomorrow.
+     */
+    private function openShipmentFor(InventorySupplyRequest $supplyRequest, int $approvedQty, int $employeeId): Shipment
+    {
+        // Nullable in the catalogue; shipment_items.unit_cost_usd is not.
+        $unitCost = (float) ($supplyRequest->item?->unit_cost_usd ?? 0);
+
+        $shipment = Shipment::create([
+            'code' => 'SHP-'.Str::uuid(),                      // rewritten below, as for REQ-
+            'inventory_supply_request_id' => $supplyRequest->id,
+            'source_branch_id' => $supplyRequest->source_branch_id,
+            'target_branch_id' => $supplyRequest->target_branch_id,
+            'transfer_type' => $this->transferType(
+                $supplyRequest->source_branch_id,
+                $supplyRequest->target_branch_id
+            )->value,
+            'status' => ShipmentStatus::PENDING->value,
+            'items_value_usd' => $unitCost * $approvedQty,
+            'items_summary' => $supplyRequest->item_title,
+            'created_by' => $employeeId,
+        ]);
+
+        $shipment->update(['code' => 'SHP-'.$shipment->id]);
+
+        ShipmentItem::create([
+            'shipment_id' => $shipment->id,
+            'inventory_item_id' => $supplyRequest->inventory_item_id,
+            'quantity' => $approvedQty,
+            // Frozen at line creation, for the same reason as Phase 1's rate_used: a
+            // shipment valued a year later must show the cost that applied when it moved.
+            'unit_cost_usd' => $unitCost,
+        ]);
+
+        return $shipment;
+    }
+
+    /**
+     * Derived from the two branches' `is_main_warehouse` flags, never accepted from the
+     * client (spec §3.5) — a caller who could label a branch_to_branch move
+     * main_to_branch would put the warehouse reports permanently out of step with stock.
+     */
+    private function transferType(int $sourceBranchId, int $targetBranchId): ShipmentTransferType
+    {
+        $main = Branch::whereIn('id', [$sourceBranchId, $targetBranchId])
+            ->where('is_main_warehouse', true)
+            ->pluck('id');
+
+        return match (true) {
+            $main->contains($sourceBranchId) => ShipmentTransferType::MAIN_TO_BRANCH,
+            $main->contains($targetBranchId) => ShipmentTransferType::BRANCH_TO_MAIN,
+            default => ShipmentTransferType::BRANCH_TO_BRANCH,
+        };
+    }
+
+    /**
+     * The relations SupplyRequestResource reads, loaded in one go rather than one query
+     * per key. withTrashed() on the catalogue side so a request for an item retired since
+     * it was raised still shows what it was for.
+     */
+    private function withContext(InventorySupplyRequest $supplyRequest): InventorySupplyRequest
+    {
+        return $supplyRequest->load([
+            'item' => fn ($query) => $query->withTrashed(),
+            'sourceBranch',
+            'targetBranch',
+        ]);
+    }
+
+    /**
+     * Every stock row a location holds, newest catalogue join included.
+     *
+     * withTrashed() on the item so a retired catalogue entry that still has units on the
+     * shelf is listed with its title rather than a null one — the units are real whether
+     * or not the institute still sells them.
+     *
+     * Ordered by item id rather than by title: ordering by a joined string column would
+     * need a join and a collation that MySQL and SQLite agree on, and the id is stable.
+     *
+     * @return EloquentCollection<int, InventoryStock>
+     */
+    private function stockRows(int $branchId): EloquentCollection
+    {
+        return InventoryStock::query()
+            ->with(['item' => fn ($query) => $query->withTrashed()])
+            ->where('branch_id', $branchId)
+            ->orderBy('inventory_item_id')
+            ->get();
+    }
+}

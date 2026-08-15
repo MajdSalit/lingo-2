@@ -17,16 +17,23 @@ use Tests\TestCase;
 class AccountantRouteCoverageTest extends TestCase
 {
     /**
-     * 32 routes. The brief predicted 32 before Task 11 existed and the number
-     * still holds: the mid-flight additions (student fines, the secretary
-     * commission, the configurable reservation block) landed on *existing*
-     * endpoints and in the schema, not as new URLs, and Task 11's two
-     * /accountant/users routes took the count from 30 to 32.
+     * Interfaces whose Logged(Cached(Base)) pipeline has not been written yet. Task 8 of
+     * the inventory phase empties this list; an empty list is the finished state, so do
+     * not add to it for any other reason.
+     *
+     * @var array<int, string>
+     */
+    private const NOT_YET_DECORATED = ['InventoryServiceInterface'];
+
+    /**
+     * 38 routes. Phase 1 finished at 32; the inventory phase adds its 13 endpoints one
+     * task at a time — Task 3's two stock reads, then Task 4's four supply-request
+     * routes. Task 10 takes this to 45 once the whole folder has landed.
      *
      * If this fails, run `php artisan route:list --path=accountant`, and change
      * the number only when the new routes are ones you meant to add.
      */
-    public function test_the_accountant_route_surface_is_thirty_two_routes(): void
+    public function test_the_accountant_route_surface_is_thirty_eight_routes(): void
     {
         $uris = $this->accountantRoutes()
             ->map(fn ($r) => implode('|', $r->methods()).' '.$r->uri())
@@ -34,7 +41,7 @@ class AccountantRouteCoverageTest extends TestCase
             ->values()
             ->all();
 
-        $this->assertCount(32, $uris, "accountant route surface changed:\n".implode("\n", $uris));
+        $this->assertCount(38, $uris, "accountant route surface changed:\n".implode("\n", $uris));
     }
 
     /**
@@ -84,6 +91,20 @@ class AccountantRouteCoverageTest extends TestCase
                 "{$interface} does not exist under the capital-A App namespace");
 
             $resolved = get_class(app($interface));
+
+            // The inventory phase lands its services before its decorators: Task 3 binds
+            // InventoryService plainly so its controller can resolve, and Task 8 wraps it.
+            // Until then the interface is still checked — against its base service — so a
+            // broken binding cannot hide behind the exemption.
+            if (in_array($short, self::NOT_YET_DECORATED, true)) {
+                $this->assertSame(
+                    "App\\Services\\Accountant\\{$service}",
+                    $resolved,
+                    "{$interface} is exempt from the decorator check but resolved to {$resolved}"
+                );
+
+                continue;
+            }
 
             $this->assertSame(
                 "App\\Decorators\\Accountant\\{$service}\\Logged{$service}",

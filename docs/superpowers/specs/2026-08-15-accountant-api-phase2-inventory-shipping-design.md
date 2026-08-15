@@ -92,8 +92,15 @@ Phase 1 shipped two deadlocks by inverting lock order. The canonical order there
 
 > **stock → shipment → treasury**
 
-`inventory_stocks` rows within one operation are locked in **ascending `id`** order, so two
-concurrent multi-line shipments cannot take the same pair in opposite orders.
+Within stock, rows are locked in ascending **`inventory_item_id`, then `branch_id`** —
+**not** ascending `inventory_stocks.id`. A first-ever movement at a branch has no stock row
+yet, so it has no stock id; item id is the only key every movement is guaranteed to carry.
+The branch tie-break exists because a batch spanning two branches (a transfer applied in one
+call) otherwise has no deterministic order at all.
+
+This total order lives in exactly one place, `InventoryMovementService::applyMany()`. **No
+caller may sort for itself** — two writers using two different total orders is precisely the
+inversion the rule exists to prevent.
 
 ### 2.5 The shipping fee is a treasury expense
 
@@ -384,7 +391,7 @@ sibling**, matching `CertificateController::index()`.
 | `totalMainStock` | `SUM(quantity)` over main-warehouse stock rows |
 | `dispatchedToBranchesThisMonth` | `SUM(shipment_items.quantity)` for shipments out of main with `dispatched_at` in the current month |
 | `pendingBranchRequests` | supply requests where `source_branch_id = main` and `status = 'pending'` |
-| `lowStockAlerts` | main stock rows where `quantity <= min_quantity` |
+| `lowStockAlerts` | main stock rows where `quantity <= min_quantity` — **including empty shelves** |
 
 `GET /inventory/branch/{branchId}`:
 
@@ -399,6 +406,14 @@ Month boundaries use `>= startOfMonth` / `<= endOfMonth` on a **datetime** colum
 lost a whole closing day four separate times to `whereBetween` against dates — that mistake
 is not repeated.
 
+**`lowStockAlerts` is deliberately broader than the branch endpoint's `lowStockCount`.**
+The branch block has a separate `outOfStockCount`, so its low-stock figure excludes empty
+shelves (`0 < quantity <= min_quantity`). The main block has no out-of-stock counterpart in
+the contract, so an item at zero would go unreported by any stat if `lowStockAlerts` excluded
+it — an empty warehouse shelf is the most urgent alert there is. Consequence, accepted: a
+zero-quantity main item is counted under `lowStockAlerts` while its own row reads
+`out_of_stock`. Alerts is a superset of the status, not a synonym for it.
+
 ### 4.2 The shipment status ladder
 
 `pending → in_transit → delivered`. Any backwards move answers **400** with the contract's
@@ -409,7 +424,7 @@ Side effects, all inside one `DB::transaction`:
 
 | Transition | Effect |
 |---|---|
-| → `in_transit` | lock source stock rows (ascending id); reject if any line exceeds available; decrement; write `shipment_out` adjustments; stamp `dispatched_at`; book the shipping-fee expense (§2.5) |
+| → `in_transit` | hand every line to `InventoryMovementService::applyMany()`, which owns the lock order (§2.4); reject if any line exceeds available; decrement; write `shipment_out` adjustments; stamp `dispatched_at`; book the shipping-fee expense (§2.5) |
 | → `delivered` | lock target stock rows (`firstOrCreate` at 0 if the branch has never held the item); increment; write `shipment_in` adjustments; stamp `delivered_at` |
 | → `cancelled` from `in_transit` | return the stock to source: increment + `correction` adjustments. Stock in transit is not lost because the paperwork was cancelled |
 | → `cancelled` from `pending` | no stock effect |
@@ -449,6 +464,14 @@ most common way to break the app.
 stock-movement primitive (`applyMovement(item, branch, delta, type, ctx)`) lives in a small
 shared **`InventoryMovementService`** (undecorated, like `FileStorageService`) that both
 services inject. This keeps "stock only moves via an adjustment" true in one place.
+
+Its methods are `apply()` and `applyMany()` (an earlier draft of this line said
+`applyMovement()`; the built names are the ones above).
+
+**`apply()` throws unless it is already inside a transaction.** Note that this guard is
+*inert under test*: `RefreshDatabase` wraps every test in a transaction, so a service method
+that forgot its own `DB::transaction()` still passes. A green suite is not evidence that
+callers wrapped their writes — read the call site.
 
 ### 5.1 Cache
 

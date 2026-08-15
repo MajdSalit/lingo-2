@@ -14,11 +14,14 @@ class Branch extends Model
     protected $fillable = [
         'name', 'area_id', 'phone', 'is_active',
         'email', 'landline_number', 'address', 'description',
-        'require_100_dollar_serial',
+        'require_100_dollar_serial', 'is_main_warehouse',
     ];
 
     protected $casts = [
         'require_100_dollar_serial' => 'boolean',
+        // Exactly one branch is the main warehouse. Read through the cast — there is no
+        // isMainWarehouse() helper, deliberately, so there is one way to ask.
+        'is_main_warehouse' => 'boolean',
     ];
 
     // The physical location of the branch
@@ -73,5 +76,11 @@ class Branch extends Model
     public function teacherPayrolls(): HasMany
     {
         return $this->hasMany(TeacherPayroll::class, 'branch_id');
+    }
+
+    /** What this location physically holds. */
+    public function inventoryStocks(): HasMany
+    {
+        return $this->hasMany(InventoryStock::class, 'branch_id');
     }
 }

@@ -67,6 +67,11 @@ class DatabaseSeeder extends Seeder
             TreasuryClosureSeeder::class,             // Depends on MainTreasuries
             PayrollAdvanceSeeder::class,              // Depends on Branches, Employees, Teachers
 
+            // Accountant Phase 2 (inventory & shipping) — after BranchSeeder, because the
+            // item seeder is what flags one branch as the main warehouse.
+            InventoryItemSeeder::class,               // Catalogue + branches.is_main_warehouse
+            InventoryStockSeeder::class,              // Depends on InventoryItems, Branches
+
             PayrollSeeder::class,                    // employee_payrolls + teacher_payrolls
             ReservationFineSeeder::class,            // Depends on Sessions
             MonthlyTeacherQuotaSeeder::class,

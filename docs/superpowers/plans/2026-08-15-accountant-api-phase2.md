@@ -88,9 +88,15 @@ Models (`app/Models/`): `InventoryItem`, `InventoryStock`, `InventorySupplyReque
   payload whose columns were not fillable, so the insert could never have run.
 - Casts: decimals → `'decimal:2'`, booleans → `'boolean'`, timestamps → `'datetime'`,
   status/type columns → their enum class.
-- `InventoryItem`, `InventorySupplyRequest`, `Shipment`, `StudentDeliverable` use
-  `SoftDeletes`. `InventoryStock`, `ShipmentItem`, `InventoryAdjustment`,
-  `InventoryPhysicalCount` do **not**.
+- `InventoryItem`, `InventorySupplyRequest` and `Shipment` use `SoftDeletes`.
+  `InventoryStock`, `ShipmentItem`, `InventoryAdjustment`, `InventoryPhysicalCount` and
+  **`StudentDeliverable`** do **not**.
+  (Corrected during Task 3: an earlier draft of this line listed `StudentDeliverable` as
+  soft-deleting, but spec §3.9 gives it `timestamps` only and the spec's column lists are
+  normative. The trait without the column made *every* query on the model die with
+  `Unknown column 'student_deliverables.deleted_at'`. Nothing in the 13 endpoints deletes a
+  deliverable, and the row points at an append-only ledger entry, so soft-deleting it would
+  be the exact stock/ledger divergence §2.3 forbids.)
 - Relations both ways for everything the services traverse: `InventoryItem::stocks()`,
   `InventoryStock::item()/branch()`, `Shipment::items()/request()/source()/target()`,
   `InventoryAdjustment::item()/branch()/shipment()/student()/performer()`, etc.
