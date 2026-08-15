@@ -336,4 +336,43 @@ class PaymentReversalTest extends TestCase
         $this->assertLessThanOrEqual(255, mb_strlen($reversal->fresh()->description));
         $this->assertSame(0.0, $this->drawer());
     }
+
+    /**
+     * A CHARACTERISATION test. It is green before and after the docblock correction it
+     * accompanies, because the behaviour is deliberately unchanged — do not read it as
+     * proof of a fix.
+     *
+     * It exists because reverseStudentCredit()'s docblock claimed the exact opposite of
+     * this: that a levy reverses cleanly "because nothing on the student's side was moved
+     * when it was written". adjust() moves plenty — it creates the student_fines row that
+     * IS the receivable. Reversing the levy voucher hits the $amount <= 0 guard and
+     * returns, so the fine stands: the accountant sees the levy reversed and the student
+     * still owes it.
+     *
+     * Whether that is right is a policy question for the repo owner. Pinning it means
+     * whoever answers has to change this test deliberately, and the docblock cannot drift
+     * back to being wrong unnoticed.
+     */
+    public function test_reversing_a_fine_levy_leaves_the_fine_standing(): void
+    {
+        $this->levy(375000);
+
+        // The levy's own voucher: FINES, but zero cash — the collection voucher for the
+        // same fine would carry the money.
+        $levy = MainTreasuryLog::withoutGlobalScope('branch')
+            ->where('category', TreasuryCategory::FINES->value)->where('amount', 0)->firstOrFail();
+
+        $this->treasury()->reverse($levy->id, $this->employee->id, 'Levied in error');
+
+        $fine = StudentFine::withoutGlobalScope('branch')->firstOrFail();
+        $this->assertSame(375000.0, (float) $fine->amount);
+        $this->assertNull($fine->deleted_at, 'reversing a levy does not write the fine off');
+
+        // Still owed on the statement: 1,000,000 course fee + the 375,000 fine.
+        $this->assertSame(1375000.0,
+            $this->finance()->statement($this->student->id)['remaining_balance_syp_new']);
+
+        // And the drawer never moved, in either direction: the levy carried no cash.
+        $this->assertSame(0.0, $this->drawer());
+    }
 }

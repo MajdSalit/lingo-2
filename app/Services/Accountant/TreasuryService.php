@@ -240,14 +240,29 @@ class TreasuryService implements TreasuryServiceInterface
      * Undo the student-side effect of the voucher being reversed.
      *
      * Only the two vouchers recordPayment() writes are undone — an INCOME voucher
-     * against `student_course` carrying COURSE_FEES or FINES. Every other voucher (a
-     * different source_type, a null source_id, an expense, a free-text category a
-     * cashier typed, or the zero-cash fine LEVY) reverses exactly as it did before this
-     * change, because nothing on the student's side was moved when it was written.
+     * against `student_course` carrying COURSE_FEES or FINES, with cash on it. A voucher
+     * under a different source_type, with a null source_id, an expense, or a free-text
+     * category a cashier typed moves the drawer and leaves the student's side alone,
+     * which is right for all of them: nothing on the student's side was moved when they
+     * were written either.
+     *
+     * KNOWN EXCEPTION — the fine LEVY, the one case where that reasoning does not hold.
+     * adjust() writes a zero-cash INCOME voucher against the enrolment AND creates the
+     * student_fines row that IS the receivable. Reversing that voucher returns early at
+     * the `$amount <= 0` guard below, so the drawer entry is reversed and THE FINE
+     * SURVIVES: the accountant sees the levy reversed and the student still owes it.
+     * Nothing else cancels it either — no path in this API deletes a StudentFine row,
+     * soft-deleted though the model is.
+     *
+     * That is described here, not fixed. Whether reversing a levy should cancel the fine
+     * is a policy question for the repo owner, exactly like the commission below, and
+     * changing it silently would quietly write off receivables.
      *
      * Runs inside reverse()'s transaction and takes the same lockForUpdate() on the
-     * enrolment and its fines that recordPayment() takes, so a reversal cannot interleave
-     * with a concurrent payment for the same student and lose one of the two writes.
+     * enrolment and then its fines that recordPayment() takes — same rows, and
+     * deliberately the same ORDER, which is why reverse() calls this BEFORE it locks the
+     * treasury. A reversal therefore cannot interleave with a concurrent payment for the
+     * same student and lose one of the two writes, nor deadlock against one.
      *
      * DELIBERATELY does NOT reverse the collection commission written to
      * employee_ledgers: whether a cashier keeps commission on money later handed back is
@@ -271,8 +286,10 @@ class TreasuryService implements TreasuryServiceInterface
 
         $amount = round((float) $original->amount, 2);
 
-        // A fine levy is an INCOME voucher against the enrolment carrying no cash. It
-        // credited nothing, so there is nothing to take back.
+        // A fine levy is an INCOME voucher against the enrolment carrying no cash. No
+        // cash was credited, so there is no cash to take back — but the student_fines row
+        // adjust() wrote alongside it is deliberately NOT removed here. See the KNOWN
+        // EXCEPTION above: reversing a levy leaves the fine standing.
         if ($amount <= 0) {
             return null;
         }
