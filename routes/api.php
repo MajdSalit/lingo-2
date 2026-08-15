@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\Accountant\FinancialReportController;
 use App\Http\Controllers\Api\Accountant\PayrollController as AccountantPayrollController;
 use App\Http\Controllers\Api\Accountant\StudentFinanceController;
 use App\Http\Controllers\Api\Accountant\TreasuryController;
+use App\Http\Controllers\Api\Accountant\UserController as AccountantUserController;
 use App\Http\Controllers\Api\Admin\CourseController;
 use App\Http\Controllers\Api\Admin\EmployeeController;
 use App\Http\Controllers\Api\Admin\FinanceController;
@@ -154,6 +155,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::prefix('accountant')->group(function () {
 
         Route::get('/system/bootstrap', [BootstrapController::class, 'index']);
+
+        Route::get('/users', [AccountantUserController::class, 'index']);
+        Route::post('/users', [AccountantUserController::class, 'store']);
 
         Route::get('/settings/exchange-rates', [ExchangeRateController::class, 'show']);
         Route::put('/settings/exchange-rates', [ExchangeRateController::class, 'update']);
