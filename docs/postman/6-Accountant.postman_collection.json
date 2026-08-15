@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "6a1c9f2e-4b7d-4c88-9f31-0d5e2a6b7c40",
     "name": "6-Accountant (Lingo backend)",
-    "description": "Accountant role — 32 endpoints, generated from the Laravel implementation and\nverified against `php artisan route:list --path=accountant`.\n\nSet {{baseUrl}} (default http://localhost/api) and run **Authentication → Login** first; its\ntest script stores {{token}}, which every other request sends as a Bearer token. Send\n`Accept: application/json` or Laravel answers with HTML error pages.\n\nDEVIATIONS FROM THE FRONTEND CDC — read these before wiring up screens\n---------------------------------------------------------------------\n1. ENVELOPE. Every response is {status, message, data}. There is no flat `success` key\n   anywhere. `status` is a boolean. List endpoints add `pagination` as a ROOT-LEVEL\n   sibling of `data` — {total_items, page_size, current_page, total_pages} — not nested\n   inside it.\n2. IDS ARE INTEGERS. `\"id\": 41`, never `\"STU-8801\"`. The human-readable code is a separate\n   field, `student_code`, and it is never accepted as a path parameter.\n3. THE OLD SYRIAN POUND IS GONE. It was cancelled before a line of this API was written,\n   so no field names it: no old-pound amount, no old-pound rate, no old-pound total, and\n   no endpoint accepts one. Every amount is `*_syp_new` (or `*_usd`), and a single\n   exchange rate governs the one remaining pair, USD to the new pound. The CDC's\n   old-currency fields have no counterpart here — drop them, do not map them to zero.\n4. CERTIFICATE STATUS IS `received`, NOT `delivered`. Sending `delivered` is a 422.\n5. ATTENDANCE IS `attended`, NOT `present`. The refusal states are `blocked_unpaid` and\n   `blocked_blacklisted`.\n6. POST /accountant/students REQUIRES AN EMAIL. users.email is NOT NULL and UNIQUE, so the\n   registration form must collect one. The CDC does not — an owner decision, not an\n   oversight.\n7. A SPLIT PAYMENT RETURNS SEVERAL VOUCHERS. One tender that settles a fine AND the course\n   fee writes one voucher per treasury category. The payment response describes ONE of\n   them and names the rest in `related_voucher_ids`. The receipt carries a `tender` block\n   whose `total_amount_syp_new` is the WHOLE amount handed over, alongside the voucher's\n   own smaller `total_amount_syp_new`. Print or sum the tender — never the single voucher —\n   when showing the student what they paid.\n8. A SUCCESSFUL INSTRUCTOR PAYOUT DOES NOT ALWAYS FLIP THE PAYROLL SHEET. Only an\n   `approved` payroll row moves to `paid`. A payout against a draft or pending_approval\n   month still records the treasury voucher and still answers 201; the sheet stays put.\n\nOTHER THINGS WORTH KNOWING\n--------------------------\n- Branch scoping is implicit. Every read is confined to the branch of the logged-in\n  employee, with ONE exception: GET /accountant/reports/branches/comparison, which is\n  cross-branch by design. An account with no employee/branch link gets 403\n  \"Unauthorized. Your account is not linked to a branch.\" from every endpoint here.\n- PUT /accountant/treasury/transactions/{id} ALWAYS answers 403. It exists so the refusal\n  is explicit; corrections go through the reverse endpoint.\n- Stubbed values, shaped correctly but not yet backed by anything: `receipt_url`,\n  `hourly_rate_syp_new` on the timesheet, and the export `download_url`.\n- Path {id} meanings differ by endpoint and are documented per request. Notably:\n  payments/adjustments/withdraw take a STUDENT id, receipts take a TREASURY VOUCHER id,\n  payout and timesheet take a TEACHER id.",
+    "description": "Accountant role — 45 endpoints, generated from the Laravel implementation and\nverified against `php artisan route:list --path=accountant`.\n\nSet {{baseUrl}} (default http://localhost/api) and run **Authentication → Login** first; its\ntest script stores {{token}}, which every other request sends as a Bearer token. Send\n`Accept: application/json` or Laravel answers with HTML error pages.\n\nDEVIATIONS FROM THE FRONTEND CDC — read these before wiring up screens\n---------------------------------------------------------------------\n1. ENVELOPE. Every response is {status, message, data}. There is no flat `success` key\n   anywhere. `status` is a boolean. List endpoints add `pagination` as a ROOT-LEVEL\n   sibling of `data` — {total_items, page_size, current_page, total_pages} — not nested\n   inside it.\n2. IDS ARE INTEGERS. `\"id\": 41`, never `\"STU-8801\"`. The human-readable code is a separate\n   field, `student_code`, and it is never accepted as a path parameter.\n3. THE OLD SYRIAN POUND IS GONE. It was cancelled before a line of this API was written,\n   so no field names it: no old-pound amount, no old-pound rate, no old-pound total, and\n   no endpoint accepts one. Every amount is `*_syp_new` (or `*_usd`), and a single\n   exchange rate governs the one remaining pair, USD to the new pound. The CDC's\n   old-currency fields have no counterpart here — drop them, do not map them to zero.\n4. CERTIFICATE STATUS IS `received`, NOT `delivered`. Sending `delivered` is a 422.\n5. ATTENDANCE IS `attended`, NOT `present`. The refusal states are `blocked_unpaid` and\n   `blocked_blacklisted`.\n6. POST /accountant/students REQUIRES AN EMAIL. users.email is NOT NULL and UNIQUE, so the\n   registration form must collect one. The CDC does not — an owner decision, not an\n   oversight.\n7. A SPLIT PAYMENT RETURNS SEVERAL VOUCHERS. One tender that settles a fine AND the course\n   fee writes one voucher per treasury category. The payment response describes ONE of\n   them and names the rest in `related_voucher_ids`. The receipt carries a `tender` block\n   whose `total_amount_syp_new` is the WHOLE amount handed over, alongside the voucher's\n   own smaller `total_amount_syp_new`. Print or sum the tender — never the single voucher —\n   when showing the student what they paid.\n8. A SUCCESSFUL INSTRUCTOR PAYOUT DOES NOT ALWAYS FLIP THE PAYROLL SHEET. Only an\n   `approved` payroll row moves to `paid`. A payout against a draft or pending_approval\n   month still records the treasury voucher and still answers 201; the sheet stays put.\n\nOTHER THINGS WORTH KNOWING\n--------------------------\n- Branch scoping is implicit. Every read is confined to the branch of the logged-in\n  employee, with ONE exception: GET /accountant/reports/branches/comparison, which is\n  cross-branch by design. An account with no employee/branch link gets 403\n  \"Unauthorized. Your account is not linked to a branch.\" from every endpoint here.\n- PUT /accountant/treasury/transactions/{id} ALWAYS answers 403. It exists so the refusal\n  is explicit; corrections go through the reverse endpoint.\n- Stubbed values, shaped correctly but not yet backed by anything: `receipt_url`,\n  `hourly_rate_syp_new` on the timesheet, and the export `download_url`.\n- Path {id} meanings differ by endpoint and are documented per request. Notably:\n  payments/adjustments/withdraw take a STUDENT id, receipts take a TREASURY VOUCHER id,\n  payout and timesheet take a TEACHER id.\n\n\nPHASE 2 — INVENTORY & SHIPPING (13 more endpoints, 45 in total)\n---------------------------------------------------------------\nThis collection is GENERATED from the implementation: the request list comes from the\nLaravel route table (the same one `php artisan route:list --path=accountant` prints) and\nevery generated body and query string comes from the endpoint's FormRequest rules. Phase\n1's 32 requests are carried through unchanged — they hold verified example responses.\n\n9.  ITEM IDS ARE INTEGERS *OR* CATALOGUE CODES. Every `itemId` in this folder accepts the\n    integer id or the human code ('MN-BK-101'). Nothing else resolves: an unknown code is\n    a 422 naming the field it arrived under.\n10. RESPONSE KEYS ARE snake_case, as in Phase 1 — `new_stock_level`, `remaining_stock`,\n    `adjusted_items_count`, `low_stock_alerts` — where the CDC writes camelCase.\n11. THE TWO STOCK READS RETURN A WHOLE SHELF. `data` is {stats, items} with NO pagination\n    sibling: the stats describe the full set, so a page of them would be a lie. Main's\n    `low_stock_alerts` deliberately counts empty shelves too; the branch read reports\n    `low_stock_count` and `out_of_stock_count` separately.\n12. BRANCH RULES ARE 403s FROM THE SERVICE, NOT VALIDATION ERRORS. A supply request is\n    raised BY its target branch and actioned BY its source branch; an adjustment, a\n    reconciliation and a claim must carry the caller's own `branchId`. A request that is\n    no longer `pending` answers 409 (لا يمكن تعديل الطلب بعد اعتماده). Refusal order is\n    404 → 403 → 409, so a third branch learns only that the id exists.\n13. THE SHIPMENT LADDER IS ONE-WAY: pending → in_transit → delivered, with cancelled\n    reachable from the first two. Delivered and cancelled are terminal, and a SKIPPED rung\n    is refused as firmly as a backwards one — both answer 400\n    (لا يمكن التراجع إلى حالة شحن سابقة). Dispatch moves stock off the source, delivery\n    puts it on the target, and each writes rows in the append-only adjustments ledger.\n14. A DISPATCH WITH `shippingFeeUSD` > 0 BOOKS ONE TREASURY EXPENSE at the SOURCE branch,\n    category `shipping`, and stores its id on the shipment. It needs a current exchange\n    rate, like every other treasury write. Cancelling afterwards returns the stock but\n    does NOT reverse that expense.\n15. `POST /accountant/inventory/reconciliation/apply` APPLIES BY DEFAULT. Omit `apply` and\n    the count is recorded AND settled; send `false` to record it for\n    `GET /accountant/inventory/reconciliation` to list. The settling movement is computed\n    against live stock, not against the counted snapshot.\n16. A CLAIM IS BLOCKED BY ANY ARREARS — fees or fines — with 403\n    (الطالب محظور بسبب متأخرات مالية). It also needs an active enrolment at the caller's\n    branch, which is what scopes the endpoint to your own students; without one it is 422.\n    Returnable items get a `due_back_at` (30 days by default — an invented figure, pending\n    an owner ruling); a `dueBackAt` sent for a non-returnable item is ignored, not refused.\n17. `POST /accountant/inventory/adjustments` ACCEPTS ONLY damage|loss|correction. The\n    machine-generated types (shipment_out, shipment_in, student_claim, student_return,\n    reconciliation) are written by the machinery that owns them and are a 422 from a\n    client. `quantityChange` is signed and may not be 0.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -2951,6 +2951,511 @@
               "body": "{\n  \"status\": true,\n  \"message\": \"Report export queued successfully.\",\n  \"data\": {\n    \"download_url\": \"/temp/downloads/treasury_2026-08-01_2026-08-31.xlsx\",\n    \"file_name\": \"treasury_2026-08-01_2026-08-31.xlsx\",\n    \"expires_at\": \"2026-08-15T13:30:00+00:00\"\n  }\n}"
             }
           ]
+        }
+      ]
+    },
+    {
+      "name": "Inventory — Stock",
+      "description": "What the warehouse and a branch are holding. Cross-branch on purpose: any accountant may read any location.",
+      "item": [
+        {
+          "name": "Main — GET /accountant/inventory/main",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/inventory/main",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "inventory",
+                "main"
+              ]
+            },
+            "description": "GENERATED from the route table.\n\nHandler: App\\Http\\Controllers\\Api\\Accountant\\InventoryController@main\n"
+          },
+          "response": []
+        },
+        {
+          "name": "Branch — GET /accountant/inventory/branch/{branchId}",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/inventory/branch/2",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "inventory",
+                "branch",
+                "2"
+              ]
+            },
+            "description": "GENERATED from the route table.\n\nHandler: App\\Http\\Controllers\\Api\\Accountant\\InventoryController@branch\n\nPath parameters:\n  {branchId} — example value 2\n"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Inventory — Supply Requests",
+      "description": "A branch asks another location for stock. Raised by the target branch, actioned by the source; approving one creates a pending shipment.",
+      "item": [
+        {
+          "name": "Store request — POST /accountant/inventory/requests",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/inventory/requests",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "inventory",
+                "requests"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"itemId\": \"MN-BK-101\",\n    \"itemTitle\": \"كتاب اللغة الإنجليزية - المستوى الأول\",\n    \"targetBranchId\": 2,\n    \"sourceBranchId\": 1,\n    \"requestedQty\": 50,\n    \"reason\": \"Damaged in storage\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "GENERATED from the route table and App\\Http\\Requests\\Accountant\\StoreSupplyRequestRequest.\n\nHandler: App\\Http\\Controllers\\Api\\Accountant\\InventoryController@storeRequest\n\nBody (validation rules):\n  itemId                required_without:itemTitle, alpha_dash\n  itemTitle             required_without:itemId, string, max:255\n  targetBranchId        required, integer, exists:branches,id\n  sourceBranchId        nullable, integer, exists:branches,id\n  requestedQty          required, integer, min:1\n  reason                nullable, string, max:1000\n"
+          },
+          "response": []
+        },
+        {
+          "name": "Cancel request — DELETE /accountant/inventory/requests/{id}",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/inventory/requests/601",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "inventory",
+                "requests",
+                "601"
+              ]
+            },
+            "description": "GENERATED from the route table.\n\nHandler: App\\Http\\Controllers\\Api\\Accountant\\InventoryController@cancelRequest\n\nPath parameters:\n  {id} — example value 601\n"
+          },
+          "response": []
+        },
+        {
+          "name": "Update request — PUT /accountant/inventory/requests/{id}",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/inventory/requests/601",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "inventory",
+                "requests",
+                "601"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"itemId\": \"MN-BK-101\",\n    \"itemTitle\": \"كتاب اللغة الإنجليزية - المستوى الأول\",\n    \"requestedQty\": 50,\n    \"reason\": \"Damaged in storage\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "GENERATED from the route table and App\\Http\\Requests\\Accountant\\UpdateSupplyRequestRequest.\n\nHandler: App\\Http\\Controllers\\Api\\Accountant\\InventoryController@updateRequest\n\nPath parameters:\n  {id} — example value 601\n\nBody (validation rules):\n  itemId                sometimes, alpha_dash\n  itemTitle             sometimes, string, max:255\n  requestedQty          sometimes, integer, min:1\n  reason                sometimes, nullable, string, max:1000\n"
+          },
+          "response": []
+        },
+        {
+          "name": "Action request — PUT /accountant/inventory/requests/{id}/action",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/inventory/requests/601/action",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "inventory",
+                "requests",
+                "601",
+                "action"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"action\": \"approve\",\n    \"approvedQty\": 50,\n    \"rejectionReason\": \"Out of stock at the warehouse\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "GENERATED from the route table and App\\Http\\Requests\\Accountant\\ActionSupplyRequestRequest.\n\nHandler: App\\Http\\Controllers\\Api\\Accountant\\InventoryController@actionRequest\n\nPath parameters:\n  {id} — example value 601\n\nBody (validation rules):\n  action                required, in:approve,reject\n  approvedQty           nullable, integer, min:1\n  rejectionReason       required_if:action,reject, string, max:1000\n"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Shipments",
+      "description": "Stock in motion. The status ladder is one-way and each rung moves stock: dispatch takes it off the source, delivery puts it on the target.",
+      "item": [
+        {
+          "name": "Index — GET /accountant/shipments",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/shipments?status=in_transit&branchId=2&per_page=15&page=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "shipments"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "in_transit"
+                },
+                {
+                  "key": "branchId",
+                  "value": "2"
+                },
+                {
+                  "key": "per_page",
+                  "value": "15"
+                },
+                {
+                  "key": "page",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "GENERATED from the route table and App\\Http\\Requests\\Accountant\\IndexShipmentsRequest.\n\nHandler: App\\Http\\Controllers\\Api\\Accountant\\ShipmentController@index\nSuccess: 200\n\nQuery (validation rules):\n  status                nullable, in:\"pending\",\"in_transit\",\"delivered\",\"cancelled\"\n  branchId              nullable, integer, exists:branches,id\n  per_page              nullable, integer, min:1, max:100\n"
+          },
+          "response": []
+        },
+        {
+          "name": "Store — POST /accountant/shipments",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/shipments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "shipments"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"targetBranchId\": 2,\n    \"sourceBranchId\": 1,\n    \"items\": [\n        {\n            \"itemId\": \"MN-BK-101\",\n            \"quantity\": 1\n        }\n    ],\n    \"shippingFeeUSD\": 25,\n    \"carrier\": \"Al-Fouad Transport\",\n    \"trackingNo\": \"ALF-2026-0042\",\n    \"itemsSummary\": \"Textbooks and stationery for the new term\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "GENERATED from the route table and App\\Http\\Requests\\Accountant\\StoreShipmentRequest.\n\nHandler: App\\Http\\Controllers\\Api\\Accountant\\ShipmentController@store\n\nBody (validation rules):\n  targetBranchId        required, integer, exists:branches,id\n  sourceBranchId        nullable, integer, exists:branches,id\n  items                 nullable, array\n  items.*.itemId        required, alpha_dash\n  items.*.quantity      required, integer, min:1\n  shippingFeeUSD        nullable, numeric, min:0\n  carrier               nullable, string, max:255\n  trackingNo            nullable, string, max:255\n  itemsSummary          nullable, string, max:1000\n"
+          },
+          "response": []
+        },
+        {
+          "name": "Update status — PUT /accountant/shipments/{id}/status",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/shipments/8801/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "shipments",
+                "8801",
+                "status"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"status\": \"in_transit\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "GENERATED from the route table and App\\Http\\Requests\\Accountant\\UpdateShipmentStatusRequest.\n\nHandler: App\\Http\\Controllers\\Api\\Accountant\\ShipmentController@updateStatus\n\nPath parameters:\n  {id} — example value 8801\n\nBody (validation rules):\n  status                required, in:\"pending\",\"in_transit\",\"delivered\",\"cancelled\"\n"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Inventory — Adjustments & Reconciliation",
+      "description": "Hand-written write-offs and the field count that settles the shelf against the system.",
+      "item": [
+        {
+          "name": "Adjust — POST /accountant/inventory/adjustments",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/inventory/adjustments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "inventory",
+                "adjustments"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"itemId\": \"MN-BK-101\",\n    \"branchId\": 2,\n    \"type\": \"damage\",\n    \"quantityChange\": -5,\n    \"reason\": \"Damaged in storage\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "GENERATED from the route table and App\\Http\\Requests\\Accountant\\StoreInventoryAdjustmentRequest.\n\nHandler: App\\Http\\Controllers\\Api\\Accountant\\InventoryController@adjust\nSuccess: 201\n\nBody (validation rules):\n  itemId                required, alpha_dash\n  branchId              required, integer, exists:branches,id\n  type                  required, in:\"damage\",\"loss\",\"correction\"\n  quantityChange        required, integer, not_in:0\n  reason                nullable, string, max:1000\n"
+          },
+          "response": []
+        },
+        {
+          "name": "Reconciliation — GET /accountant/inventory/reconciliation",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/inventory/reconciliation",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "inventory",
+                "reconciliation"
+              ]
+            },
+            "description": "GENERATED from the route table.\n\nHandler: App\\Http\\Controllers\\Api\\Accountant\\InventoryController@reconciliation\nSuccess: 200\n"
+          },
+          "response": []
+        },
+        {
+          "name": "Apply reconciliation — POST /accountant/inventory/reconciliation/apply",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/inventory/reconciliation/apply",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "inventory",
+                "reconciliation",
+                "apply"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"branchId\": 2,\n    \"apply\": true,\n    \"items\": [\n        {\n            \"itemId\": \"MN-BK-101\",\n            \"countedQty\": 95\n        }\n    ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "GENERATED from the route table and App\\Http\\Requests\\Accountant\\ApplyReconciliationRequest.\n\nHandler: App\\Http\\Controllers\\Api\\Accountant\\InventoryController@applyReconciliation\nSuccess: 200\n\nBody (validation rules):\n  branchId              required, integer, exists:branches,id\n  apply                 nullable, boolean\n  items                 required, array, min:1\n  items.*.itemId        required, alpha_dash\n  items.*.countedQty    required, integer, min:0\n"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Student Deliverables",
+      "description": "Handing a student a certificate, a workbook or a textbook on loan. Blocked by arrears.",
+      "item": [
+        {
+          "name": "Claim deliverable — POST /accountant/students/{id}/deliverables/claim",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/students/41/deliverables/claim",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "students",
+                "41",
+                "deliverables",
+                "claim"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"itemId\": \"MN-BK-101\",\n    \"branchId\": 2,\n    \"quantity\": 1,\n    \"dueBackAt\": \"2026-09-15\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "GENERATED from the route table and App\\Http\\Requests\\Accountant\\ClaimDeliverableRequest.\n\nHandler: App\\Http\\Controllers\\Api\\Accountant\\InventoryController@claimDeliverable\nSuccess: 201\n\nPath parameters:\n  {id} — example value 41\n\nBody (validation rules):\n  itemId                required, alpha_dash\n  branchId              required, integer, exists:branches,id\n  quantity              sometimes, integer, min:1\n  dueBackAt             sometimes, nullable, date, after_or_equal:today\n"
+          },
+          "response": []
         }
       ]
     }

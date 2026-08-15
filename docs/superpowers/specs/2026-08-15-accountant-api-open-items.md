@@ -54,9 +54,15 @@ deliberate**. It is written down because a reviewer's notes are not where a main
 
 - **`StudentFinanceService::REMAINING_SQL` is the single definition of what a student owes.** It is
   reused verbatim by `dues()`, `statement()`, `outstandingFor()` and both report figures. Three PHP
-  mirrors compute the same formula — `outstandingFor()`, `StudentSessionService::assertReservationAllowed()`
-  and the `statement()` header — and agree only because `paid_amount` can never exceed `amount`.
-  **If you change the formula, change all four.**
+  mirrors compute the same formula — `outstandingForEnrolment()`,
+  `StudentSessionService::assertReservationAllowed()` and the `statement()` header — and agree only
+  because `paid_amount` can never exceed `amount`. **If you change the formula, change all four.**
+
+  *Renamed in Phase 2, and the name that moved is the confusing one:* the private per-enrolment
+  helper this line used to call `outstandingFor()` is now `outstandingForEnrolment(StudentCourse)`,
+  and `outstandingFor(int $studentId)` is a NEW public interface method in front of it — it sums
+  REMAINING_SQL over every non-withdrawn enrolment, so it is one of the SQL reuses, not one of the
+  three mirrors. The deliverable-claim arrears gate is its only caller today.
 - **Canonical lock order is enrolment → fines → treasury.** Two deadlocks were introduced by
   inverting it and both were caught only by hand-probing MySQL — SQLite compiles `lockForUpdate()`
   away, so CI cannot see this class of bug.
@@ -78,3 +84,76 @@ None indicates wrong code. Two worth doing first:
   mistake and nothing would catch it.
 - **`StoreTreasuryClosureRequest`'s `Rule::exists` ignores soft-deletes**, so a soft-deleted drawer
   in your own branch still validates for closure. One `whereNull('deleted_at')`.
+
+---
+
+# Phase 2 — inventory and shipping
+
+Companion to `2026-08-15-accountant-api-phase2-inventory-shipping-design.md`, on the same terms as
+everything above: known, deliberate, and written down because a reviewer's notes are not where a
+maintainer looks. The gap numbering continues Phase 1's rather than restarting, so "open item 8"
+means one thing in this repo.
+
+## Gaps that need a product decision
+
+7. **The loan period is invented.** `InventoryService::DEFAULT_LOAN_DAYS = 30` gives a returnable
+   item its `due_back_at` when the claim body sends no `dueBackAt`. Nothing in the schema, the
+   config, the contract or the rest of the repo defines a loan period — thirty days is a
+   placeholder, chosen because leaving `due_back_at` null on a returnable item would make every
+   loan open-ended while still counting under `activeLoansCount`. **Needs an owner ruling**, and if
+   the answer varies by item it belongs on `inventory_items`, not in a constant.
+
+8. **Cancelling a dispatched shipment returns the stock but does not reverse the shipping fee.**
+   Deliberate, per spec §2.5: the carrier was engaged and paid. The consequence is that a
+   `cancelled` shipment keeps a `treasury_log_id` pointing at a live `shipping` expense, so a report
+   that trusts status alone will read the fee as belonging to a shipment that never arrived. Undoing
+   it is a treasury reversal (`POST /accountant/treasury/transactions/{id}/reverse`) that nothing
+   performs automatically — and Phase 1's open item 3 applies to that reversal too.
+
+9. **The Phase 2 refusal messages have not been checked against the contract.** Three Arabic strings
+   are verbatim from the CDC — the 409 `لا يمكن تعديل الطلب بعد اعتماده`, the 400
+   `لا يمكن التراجع إلى حالة شحن سابقة`, and the arrears 403 `الطالب محظور بسبب متأخرات مالية`. Every
+   other refusal in these 13 endpoints follows the English house style of Phase 1 because no Phase 2
+   Postman collection was available while they were written. `docs/postman/6-Accountant.postman_collection.json`
+   now covers all 45 routes, but it is **generated from the implementation** — the route table plus
+   the FormRequest rules — so it is a description of the code, not evidence about the contract. Check
+   the wording against the Postman workspace (Project 2 → `1-Admin`'s accountant equivalent) before
+   release.
+
+   The generator *is* now in the repo, at `docs/postman/generate-accountant-collection.php` — Phase 1
+   kept its own in a scratch directory, which made "generated, not transcribed" a claim backed by
+   nothing regenerable. It reads the router and the FormRequest rules, carries Phase 1's requests
+   through byte-identically because they hold verified example **responses** no generator can
+   synthesise, and is idempotent. The 13 Phase 2 requests carry no example responses for that same
+   reason: only a live run produces one.
+
+## Known-good but worth knowing
+
+- **`InventoryMovementService` is the only thing that may change stock**, and `applyMany()` owns the
+  one total lock order in the subsystem: ascending `inventory_item_id`, then `branch_id`. **No caller
+  may sort for itself** — a second ordering is a deadlock, which is how Phase 1 produced two. The
+  wider order is `stock → shipment → treasury`; `ShipmentService::updateStatus()` moves stock, *then*
+  locks the shipment and re-runs both guards, *then* books the treasury.
+- **`apply()`'s "must be inside a transaction" guard is inert under test.** `RefreshDatabase` already
+  holds one, so `DB::transactionLevel()` is 1 and a service method that forgot its own
+  `DB::transaction()` still passes every test. A green suite proves nothing here; read the call site.
+- **One cache counter, `inventory_version`, serves both services.** `CachedShipmentService`
+  references `CachedInventoryService::VERSION_KEY` rather than repeating the string. The
+  over-invalidation is deliberate (spec §5.1). `inventory_main_v{n}` carries no branch and that is
+  correct: `mainStock()` takes no branch and resolves the warehouse from the flag, so every caller in
+  the institute is asking the identical question.
+- **`CachedStudentFinanceService::outstandingFor()` is the one read there that is deliberately not
+  cached.** It is a gate deciding whether physical stock leaves the building, and a stale entry fails
+  silently in the direction that hands over the goods.
+- **A claim needs an active enrolment at the caller's branch**, which is the only thing scoping
+  `POST /accountant/students/{id}/deliverables/claim` to your own students — `students` carries no
+  `branch_id`. A student without one gets 422, not 403 and not 0.0 outstanding.
+- **`student_deliverables` does not soft-delete**, and neither does `inventory_adjustments`. The
+  ledger is append-only and the deliverable points at a ledger row; hiding either from a query is the
+  stock/ledger divergence spec §2.3 forbids. An earlier draft of the plan said otherwise and the
+  trait, without the column, killed every query on the model.
+- **`inventory_stocks` is protected by `unique(inventory_item_id, branch_id)`**, which is the reason
+  the main warehouse is a `branches` row carrying `is_main_warehouse` rather than a NULL `branch_id`:
+  MySQL treats every NULL in a unique index as distinct, so the NULL design would have allowed
+  unlimited duplicate stock rows for the one location where a duplicate does the most damage.
+  `AccountantSchemaTest` asserts it by inserting the duplicate, not by reading the index.

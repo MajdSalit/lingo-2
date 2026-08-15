@@ -2,8 +2,17 @@
 
 namespace Tests\Feature\Accountant;
 
+use App\Enums\InventoryAdjustmentType;
+use App\Enums\InventoryStatus;
 use App\Enums\PayrollAdvanceStatus;
+use App\Enums\ShipmentStatus;
+use App\Enums\ShipmentTransferType;
+use App\Enums\SupplyRequestStatus;
+use App\Enums\TreasuryCategory;
+use App\Models\Branch;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
@@ -62,5 +71,355 @@ class AccountantSchemaTest extends TestCase
     public function test_the_advance_status_enum_exposes_its_values(): void
     {
         $this->assertSame(['pending', 'approved', 'rejected'], PayrollAdvanceStatus::values());
+    }
+
+    // ---------------------------------------------------------------------
+    // Phase 2 — inventory and shipping
+    // ---------------------------------------------------------------------
+
+    /**
+     * Every money column the inventory phase added, and the width each one needs.
+     *
+     * Phase 1 shipped Blueprint's float(), which is double(8,2) in MySQL: a ceiling of
+     * 999,999.99, below one SYP-new course fee. SQLite ignores the width, so CI ran green
+     * on a schema that could not hold the numbers the API writes.
+     *
+     * @var array<string, array<int, string>>
+     */
+    private const MONEY_COLUMNS = [
+        'inventory_items' => ['unit_cost_usd', 'unit_price_usd'],
+        'shipments' => ['shipping_fee_usd', 'items_value_usd'],
+        'shipment_items' => ['unit_cost_usd'],
+        'student_deliverables' => ['unit_price_usd'],
+    ];
+
+    public function test_the_eight_inventory_tables_exist(): void
+    {
+        foreach ([
+            'inventory_items',
+            'inventory_stocks',
+            'inventory_supply_requests',
+            'shipments',
+            'shipment_items',
+            'inventory_adjustments',
+            'inventory_physical_counts',
+            'student_deliverables',
+        ] as $table) {
+            $this->assertTrue(Schema::hasTable($table), "missing table: {$table}");
+        }
+    }
+
+    public function test_the_inventory_tables_carry_their_columns(): void
+    {
+        $expected = [
+            'inventory_items' => [
+                'code', 'title', 'category', 'unit_cost_usd', 'unit_price_usd',
+                'is_returnable', 'is_active', 'deleted_at',
+            ],
+            'inventory_stocks' => ['inventory_item_id', 'branch_id', 'quantity', 'min_quantity'],
+            'inventory_supply_requests' => [
+                'code', 'inventory_item_id', 'item_title', 'source_branch_id', 'target_branch_id',
+                'requested_qty', 'approved_qty', 'status', 'reason', 'rejection_reason',
+                'requested_by', 'actioned_by', 'actioned_at', 'deleted_at',
+            ],
+            'shipments' => [
+                'code', 'inventory_supply_request_id', 'source_branch_id', 'target_branch_id',
+                'transfer_type', 'status', 'shipping_fee_usd', 'items_value_usd', 'items_summary',
+                'carrier', 'tracking_no', 'treasury_log_id', 'created_by',
+                'dispatched_at', 'delivered_at', 'deleted_at',
+            ],
+            'shipment_items' => ['shipment_id', 'inventory_item_id', 'quantity', 'unit_cost_usd'],
+            'inventory_adjustments' => [
+                'inventory_item_id', 'branch_id', 'type', 'quantity_change', 'quantity_before',
+                'quantity_after', 'reason', 'shipment_id', 'student_id', 'performed_by',
+            ],
+            'inventory_physical_counts' => [
+                'inventory_item_id', 'branch_id', 'system_qty', 'counted_qty',
+                'counted_by', 'applied_at', 'applied_by',
+            ],
+            'student_deliverables' => [
+                'student_id', 'inventory_item_id', 'branch_id', 'quantity', 'unit_price_usd',
+                'claimed_at', 'due_back_at', 'returned_at', 'delivered_by', 'inventory_adjustment_id',
+            ],
+        ];
+
+        foreach ($expected as $table => $columns) {
+            foreach ($columns as $column) {
+                // One assertion per column, not hasColumns() over the list, so a failure
+                // names the column instead of saying "false is not true".
+                $this->assertTrue(Schema::hasColumn($table, $column),
+                    "missing column: {$table}.{$column}");
+            }
+        }
+    }
+
+    public function test_branches_carry_the_main_warehouse_flag_defaulting_to_false(): void
+    {
+        $this->assertTrue(Schema::hasColumn('branches', 'is_main_warehouse'));
+
+        // The default matters as much as the column: the flag decides which location
+        // `mainStock()` reads and which way `transfer_type` is derived, and a branch
+        // created by any other part of the app must not silently become a second
+        // warehouse. The cast is asserted at the same time — the whole codebase reads
+        // this as a boolean rather than through a Branch helper.
+        $this->assertFalse(Branch::factory()->create()->fresh()->is_main_warehouse,
+            'a newly created branch must not default to being the main warehouse');
+    }
+
+    /**
+     * Spec §2.1 exists to protect exactly this constraint: one stock row per item per
+     * location. Two rows for the same pair means every read picks one arbitrarily and
+     * half the movements land on the other, which no amount of application code recovers
+     * from. Asserted by inserting the duplicate, not by reading the index — a UNIQUE that
+     * the driver does not actually enforce would satisfy an index listing perfectly.
+     */
+    public function test_a_second_stock_row_for_the_same_item_and_branch_is_refused(): void
+    {
+        $branch = Branch::factory()->create();
+
+        $itemId = DB::table('inventory_items')->insertGetId([
+            'code' => 'TST-UNIQ-1',
+            'title' => 'Schema fixture',
+            'category' => 'books',
+            'unit_cost_usd' => 1.00,
+            'unit_price_usd' => 2.00,
+            'is_returnable' => false,
+            'is_active' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $row = [
+            'inventory_item_id' => $itemId,
+            'branch_id' => $branch->id,
+            'quantity' => 5,
+            'min_quantity' => 1,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ];
+
+        DB::table('inventory_stocks')->insert($row);
+
+        try {
+            DB::table('inventory_stocks')->insert(array_merge($row, ['quantity' => 99]));
+            $this->fail('a second inventory_stocks row for the same item and branch was accepted; '
+                .'unique(inventory_item_id, branch_id) is missing or not enforced');
+        } catch (QueryException $e) {
+            $this->assertStringContainsStringIgnoringCase('unique', $e->getMessage());
+        }
+
+        $this->assertSame(1, DB::table('inventory_stocks')
+            ->where('inventory_item_id', $itemId)->where('branch_id', $branch->id)->count());
+        $this->assertSame(5, (int) DB::table('inventory_stocks')
+            ->where('inventory_item_id', $itemId)->value('quantity'),
+            'the refused insert must not have overwritten the surviving row');
+    }
+
+    public function test_the_two_composite_unique_indexes_are_declared(): void
+    {
+        // The behavioural test above proves inventory_stocks; this proves the index is
+        // there under both drivers and covers shipment_items too, whose fixture would
+        // cost two branches and an employee for the same guarantee. A second line for the
+        // same item would be dispatched twice and double-counted by the items_value_usd
+        // recompute.
+        $this->assertContains(['inventory_item_id', 'branch_id'], $this->uniqueIndexes('inventory_stocks'),
+            'inventory_stocks is missing unique(inventory_item_id, branch_id)');
+
+        $this->assertContains(['shipment_id', 'inventory_item_id'], $this->uniqueIndexes('shipment_items'),
+            'shipment_items is missing unique(shipment_id, inventory_item_id)');
+    }
+
+    public function test_inventory_money_columns_are_decimal_and_never_float(): void
+    {
+        foreach (self::MONEY_COLUMNS as $table => $columns) {
+            foreach ($columns as $column) {
+                $type = $this->columnType($table, $column);
+
+                // MySQL says `decimal(15,2)`, SQLite says `numeric` — both drivers name
+                // the family, which is what separates it from float/double.
+                $this->assertMatchesRegularExpression('/^(decimal|numeric)/', $type,
+                    "{$table}.{$column} is `{$type}`; money is decimal(15,2), never float or double");
+
+                if (DB::connection()->getDriverName() !== 'mysql') {
+                    // SQLite parses the width and throws it away, which is precisely why
+                    // CI could not catch the double(8,2) ceiling. The family check above
+                    // still runs on both.
+                    continue;
+                }
+
+                preg_match('/^decimal\((\d+),(\d+)\)$/', $type, $m);
+
+                $this->assertNotEmpty($m, "{$table}.{$column} is `{$type}`, not a decimal with a declared width");
+                $this->assertGreaterThanOrEqual(15, (int) $m[1],
+                    "{$table}.{$column} is {$type}: a course fee in SYP-new needs 15 digits");
+                $this->assertSame(2, (int) $m[2], "{$table}.{$column} must keep 2 decimal places");
+            }
+        }
+    }
+
+    /**
+     * The generalisation of the same bug: any column anywhere whose name says it holds
+     * money must not be a float. Names are swept rather than listed so the next money
+     * column added to this schema is covered the day it is written.
+     */
+    public function test_no_money_column_in_the_schema_is_a_float(): void
+    {
+        $moneyish = '/(_usd|_syp_new|amount|price|balance|salary|fee|rate)$/';
+        $offenders = [];
+
+        foreach ($this->tables() as $table) {
+            foreach ($this->columnTypes($table) as $column => $type) {
+                if (preg_match($moneyish, $column) && preg_match('/^(float|double|real)/', $type)) {
+                    $offenders[] = "{$table}.{$column} ({$type})";
+                }
+            }
+        }
+
+        $this->assertSame([], $offenders,
+            'money stored as a float: '.implode(', ', $offenders));
+    }
+
+    /**
+     * `quantity_change` is the only signed quantity in the schema and the ledger is
+     * useless without it: an unsigned column turns every write-off into a driver error.
+     * `inventory_stocks.quantity` is signed for the opposite reason — if a bug ever gets
+     * past the service's 422 the row must be able to hold the wrong number so
+     * reconciliation can surface it.
+     */
+    public function test_the_movement_ledger_holds_negative_quantities(): void
+    {
+        if (DB::connection()->getDriverName() !== 'mysql') {
+            $this->markTestSkipped('SQLite has no unsigned integers, so there is nothing to assert');
+        }
+
+        foreach ([
+            'inventory_adjustments' => ['quantity_change', 'quantity_before', 'quantity_after'],
+            'inventory_stocks' => ['quantity', 'min_quantity'],
+            'inventory_physical_counts' => ['system_qty', 'counted_qty'],
+        ] as $table => $columns) {
+            foreach ($columns as $column) {
+                $this->assertStringNotContainsString('unsigned', $this->columnType($table, $column),
+                    "{$table}.{$column} is unsigned; a negative movement would be a driver error");
+            }
+        }
+    }
+
+    /**
+     * The movement ledger is append-only and a deliverable points at one of its rows.
+     * Soft-deleting either is the stock/ledger divergence spec §2.3 forbids — the trait
+     * on StudentDeliverable was a real Task 1 defect, and it died on the missing column
+     * rather than quietly hiding rows only because the column was never added.
+     */
+    public function test_the_append_only_tables_do_not_soft_delete(): void
+    {
+        foreach ([
+            'inventory_adjustments',
+            'inventory_stocks',
+            'inventory_physical_counts',
+            'shipment_items',
+            'student_deliverables',
+        ] as $table) {
+            $this->assertFalse(Schema::hasColumn($table, 'deleted_at'),
+                "{$table} must not soft-delete");
+        }
+    }
+
+    public function test_the_inventory_enums_expose_their_values(): void
+    {
+        $this->assertSame(['in_stock', 'low_stock', 'out_of_stock'], InventoryStatus::values());
+        $this->assertSame(['pending', 'approved', 'rejected', 'cancelled'], SupplyRequestStatus::values());
+        $this->assertSame(['pending', 'in_transit', 'delivered', 'cancelled'], ShipmentStatus::values());
+        $this->assertSame(['main_to_branch', 'branch_to_main', 'branch_to_branch'], ShipmentTransferType::values());
+        $this->assertSame([
+            'damage', 'loss', 'correction', 'reconciliation',
+            'shipment_out', 'shipment_in', 'student_claim', 'student_return',
+        ], InventoryAdjustmentType::values());
+
+        // The dispatch fee is booked through the same treasury as everything else, so the
+        // category has to exist there or the expense cannot be written at all.
+        $this->assertContains('shipping', TreasuryCategory::values());
+    }
+
+    // ---------------------------------------------------------------------
+    // Driver-aware schema introspection. doctrine/dbal is not installed, so
+    // Schema::getColumnType() is unavailable and each driver is asked directly.
+    // ---------------------------------------------------------------------
+
+    /** @return array<int, string> */
+    private function tables(): array
+    {
+        $connection = Schema::getConnection();
+
+        if ($connection->getDriverName() === 'sqlite') {
+            return array_map(fn ($r) => $r->name, $connection->select(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+            ));
+        }
+
+        return array_map(fn ($r) => $r->t, $connection->select(
+            'SELECT table_name AS t FROM information_schema.tables WHERE table_schema = DATABASE()'
+        ));
+    }
+
+    /** @return array<string, string> column name => declared type, lowercased */
+    private function columnTypes(string $table): array
+    {
+        $connection = Schema::getConnection();
+        $types = [];
+
+        if ($connection->getDriverName() === 'sqlite') {
+            foreach ($connection->select('PRAGMA table_info("'.$table.'")') as $column) {
+                $types[$column->name] = strtolower($column->type);
+            }
+
+            return $types;
+        }
+
+        foreach ($connection->select('SHOW COLUMNS FROM `'.$table.'`') as $column) {
+            $types[$column->Field] = strtolower($column->Type);
+        }
+
+        return $types;
+    }
+
+    private function columnType(string $table, string $column): string
+    {
+        $types = $this->columnTypes($table);
+
+        $this->assertArrayHasKey($column, $types, "missing column: {$table}.{$column}");
+
+        return $types[$column];
+    }
+
+    /** @return array<int, array<int, string>> the columns of each unique index, in index order */
+    private function uniqueIndexes(string $table): array
+    {
+        $connection = Schema::getConnection();
+        $indexes = [];
+
+        if ($connection->getDriverName() === 'sqlite') {
+            foreach ($connection->select('PRAGMA index_list("'.$table.'")') as $index) {
+                if (! $index->unique) {
+                    continue;
+                }
+
+                $indexes[] = array_map(
+                    fn ($c) => $c->name,
+                    $connection->select('PRAGMA index_info("'.$index->name.'")')
+                );
+            }
+
+            return $indexes;
+        }
+
+        $rows = $connection->select('SHOW INDEXES FROM `'.$table.'` WHERE Non_unique = 0');
+
+        usort($rows, fn ($a, $b) => $a->Seq_in_index <=> $b->Seq_in_index);
+
+        foreach ($rows as $row) {
+            $indexes[$row->Key_name][] = $row->Column_name;
+        }
+
+        return array_values($indexes);
     }
 }

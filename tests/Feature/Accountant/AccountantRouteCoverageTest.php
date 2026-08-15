@@ -26,23 +26,91 @@ class AccountantRouteCoverageTest extends TestCase
     private const NOT_YET_DECORATED = [];
 
     /**
-     * 45 routes, which is the finished Phase 2 surface. Phase 1 finished at 32; the
-     * inventory phase added its 13 endpoints one task at a time — Task 3's two stock
-     * reads, Task 4's four supply-request routes, Task 5's three shipment routes, Task 6's
-     * adjustment and two reconciliation routes, and Task 7's deliverable claim.
+     * Phase 1's 32 endpoints, verbatim from `route:list --path=accountant`.
+     *
+     * @var array<int, string>
+     */
+    private const PHASE_1_ROUTES = [
+        'GET|HEAD api/accountant/certificates',
+        'GET|HEAD api/accountant/financials/receipts/{id}/print',
+        'GET|HEAD api/accountant/financials/students',
+        'GET|HEAD api/accountant/instructors/{id}/timesheet',
+        'GET|HEAD api/accountant/payroll/consolidated',
+        'GET|HEAD api/accountant/payroll/deductions-log',
+        'GET|HEAD api/accountant/reports/branches/comparison',
+        'GET|HEAD api/accountant/reports/financial/summary',
+        'GET|HEAD api/accountant/reports/students/{id}/statement',
+        'GET|HEAD api/accountant/settings/exchange-rates',
+        'GET|HEAD api/accountant/settings/exchange-rates/history',
+        'GET|HEAD api/accountant/system/bootstrap',
+        'GET|HEAD api/accountant/treasury/transactions',
+        'GET|HEAD api/accountant/treasury/usd-serials',
+        'GET|HEAD api/accountant/users',
+        'POST api/accountant/attendance/sessions',
+        'POST api/accountant/financials/instructors/{id}/payout',
+        'POST api/accountant/financials/students/{id}/adjustments',
+        'POST api/accountant/financials/students/{id}/payments',
+        'POST api/accountant/payroll/advances',
+        'POST api/accountant/payroll/consolidated/submit-for-approval',
+        'POST api/accountant/reports/export',
+        'POST api/accountant/students',
+        'POST api/accountant/students/{id}/withdraw',
+        'POST api/accountant/treasury/closures',
+        'POST api/accountant/treasury/transactions',
+        'POST api/accountant/treasury/transactions/{id}/reverse',
+        'POST api/accountant/users',
+        'PUT api/accountant/certificates/{id}/status',
+        'PUT api/accountant/payroll/advances/{id}/action',
+        'PUT api/accountant/settings/exchange-rates',
+        'PUT api/accountant/treasury/transactions/{id}',
+    ];
+
+    /**
+     * The inventory phase's 13, kept in their own list so the phase boundary survives in
+     * the one place anybody checks it. Route order matters in two of these: the literal
+     * `/requests/{id}/action` is registered before `/requests/{id}`, and
+     * `/reconciliation/apply` before `/reconciliation`, so the literal segment wins.
+     *
+     * @var array<int, string>
+     */
+    private const PHASE_2_ROUTES = [
+        'GET|HEAD api/accountant/inventory/main',
+        'GET|HEAD api/accountant/inventory/branch/{branchId}',
+        'POST api/accountant/inventory/requests',
+        'PUT api/accountant/inventory/requests/{id}',
+        'PUT api/accountant/inventory/requests/{id}/action',
+        'DELETE api/accountant/inventory/requests/{id}',
+        'GET|HEAD api/accountant/shipments',
+        'POST api/accountant/shipments',
+        'PUT api/accountant/shipments/{id}/status',
+        'POST api/accountant/inventory/adjustments',
+        'GET|HEAD api/accountant/inventory/reconciliation',
+        'POST api/accountant/inventory/reconciliation/apply',
+        'POST api/accountant/students/{id}/deliverables/claim',
+    ];
+
+    /**
+     * 45 routes, which is the finished Phase 2 surface: Phase 1's 32 plus the inventory
+     * phase's 13. The URIs are pinned, not just counted — a renamed path with the count
+     * intact is exactly the change a bare assertCount() waves through, and every one of
+     * these is a URL a frontend has already been handed.
      *
      * If this fails, run `php artisan route:list --path=accountant`, and change
-     * the number only when the new routes are ones you meant to add.
+     * the lists only when the new routes are ones you meant to add.
      */
     public function test_the_accountant_route_surface_is_forty_five_routes(): void
     {
+        $expected = array_merge(self::PHASE_1_ROUTES, self::PHASE_2_ROUTES);
+        sort($expected);
+
         $uris = $this->accountantRoutes()
             ->map(fn ($r) => implode('|', $r->methods()).' '.$r->uri())
             ->sort()
             ->values()
             ->all();
 
-        $this->assertCount(45, $uris, "accountant route surface changed:\n".implode("\n", $uris));
+        $this->assertSame($expected, $uris, "accountant route surface changed:\n".implode("\n", $uris));
+        $this->assertCount(45, $uris);
     }
 
     /**
