@@ -15,6 +15,7 @@ use App\Models\StudentCertificateRequest;
 use App\Models\StudentCourse;
 use App\Models\StudentFine;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -355,36 +356,39 @@ class StudentFinanceService implements StudentFinanceServiceInterface
             // and the ledger actually hold. Each fine is capped at its own outstanding,
             // and whatever the fines cannot absorb joins the fee credit, so
             // allocated + feeCredit == booked always.
-            $fineCash = (float) ($fineLog?->amount ?? 0);
-            $allocated = 0.0;
+            $allocated = $this->allocateToFines($fines, (float) ($fineLog?->amount ?? 0));
 
-            foreach ($fines as $fine) {
-                if ($fineCash <= 0) {
-                    break;
-                }
+            // ---- the rounding clamp ----------------------------------------------
+            // $fineUsd is rounded to 2 dp, so the fine leg can be priced up to half a
+            // cent — 75 SYP at a rate of 15,000 — BELOW what the split intended, and the
+            // fee leg is over by exactly that much, because the two legs are taken as
+            // remainders of one another and priced at the same rate.
+            //
+            // Measured: a 700,000 fee plus a 50,000 fine, tendered as exactly $50, left
+            // the fine at 49,950/50,000 and the enrolment at 700,050/700,000. No money
+            // was lost and every aggregate read zero — but the fine never reached
+            // settled, and because remaining was 0 the next payment was refused as an
+            // overpayment, so it could never be closed.
+            //
+            // The bound is the SURPLUS CASH ITSELF, not a tolerance figure: the fee is
+            // credited at most what the fee is owed, and whatever is left over goes back
+            // to the fines it was split off from, oldest first, each capped at its own
+            // outstanding. So the clamp can only ever move ONE ROUNDING STEP, it moves
+            // real cash the student handed over rather than forgiving a balance, and a
+            // genuinely short tender — $3.33 against a 50,000 fine — produces no surplus,
+            // leaves the fine open and stays payable later.
+            $feeCredit = round($booked - $allocated, 2);
+            $feeOwed = max(0.0, $feeOutstanding);
 
-                $take = round(min($fineCash, $fine->outstanding), 2);
-
-                if ($take <= 0) {
-                    continue;
-                }
-
-                $fine->paid_amount = round((float) $fine->paid_amount + $take, 2);
-                $fine->save();
-
-                $fineCash = round($fineCash - $take, 2);
-                $allocated = round($allocated + $take, 2);
+            if ($feeCredit > $feeOwed) {
+                $allocated = round($allocated + $this->allocateToFines($fines, round($feeCredit - $feeOwed, 2)), 2);
+                $feeCredit = round($booked - $allocated, 2);
             }
 
             // The running total moves in the same transaction as the logs, so the drawer
-            // and the student ledger cannot disagree.
-            //
-            // This cannot overshoot the fee. $fineTarget is min(amount, fineOutstanding),
-            // so when the fines are not exhausted feeTarget is 0, and when they are, the
-            // fee share is at most remaining - fineOutstanding, which is the fee owed.
-            // A rate rise large enough to break that also pushes $booked past $remaining
-            // and is refused above; a rate fall only ever under-allocates.
-            $enrolment->paid = round((float) $enrolment->paid + ($booked - $allocated), 2);
+            // and the student ledger cannot disagree. allocated + feeCredit == booked
+            // always, so the two sides of the split account for the tender exactly.
+            $enrolment->paid = round((float) $enrolment->paid + $feeCredit, 2);
 
             if (! empty($data['new_due_date'])) {
                 $enrolment->due_date = $data['new_due_date'];
@@ -408,6 +412,39 @@ class StudentFinanceService implements StudentFinanceServiceInterface
             // are on the statement, as before.
             return $feeLog ?? $fineLog;
         });
+    }
+
+    /**
+     * Spend cash on fines, oldest first, each capped at what it still owes; return what
+     * was actually spent.
+     *
+     * The models are updated in place, so a second call sees the first call's work and
+     * caps itself against the reduced outstanding — which is what lets the rounding
+     * clamp reuse this without double-allocating.
+     */
+    private function allocateToFines(Collection $fines, float $cash): float
+    {
+        $allocated = 0.0;
+
+        foreach ($fines as $fine) {
+            if ($cash <= 0) {
+                break;
+            }
+
+            $take = round(min($cash, $fine->outstanding), 2);
+
+            if ($take <= 0) {
+                continue;
+            }
+
+            $fine->paid_amount = round((float) $fine->paid_amount + $take, 2);
+            $fine->save();
+
+            $cash = round($cash - $take, 2);
+            $allocated = round($allocated + $take, 2);
+        }
+
+        return $allocated;
     }
 
     /**

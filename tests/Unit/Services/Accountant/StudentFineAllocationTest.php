@@ -272,6 +272,65 @@ class StudentFineAllocationTest extends TestCase
         $this->assertSame(0.0, (float) $this->enrolment->fresh()->paid);
     }
 
+    /**
+     * $fineUsd is rounded to 2 dp, so at a rate of 15,000 the fine leg can be priced up
+     * to 75 SYP under what the split intended and the fee leg over by the same amount.
+     *
+     * Measured before the clamp: the fine sat at 49,950/50,000 and the enrolment at
+     * 700,050/700,000. Nothing was lost and every aggregate read zero, but the fine
+     * never reached settled and, because remaining was 0, no further payment could
+     * reach it — it could never be closed.
+     */
+    public function test_a_usd_tender_the_rate_cannot_divide_evenly_still_settles_the_fine(): void
+    {
+        $this->enrolment->update(['total_price' => 700000]);
+        $this->levy(50000);
+
+        // Exactly $50 at 15,000 = 750,000 = the 700,000 fee plus the 50,000 fine, and
+        // 50,000 / 15,000 is $3.3333… — a figure two decimal places cannot hold.
+        $this->service()->recordPayment($this->student->id, $this->branch->id, $this->employee->id,
+            ['paid_usd' => 50, 'paid_syp_new' => 0]);
+
+        $fine = StudentFine::withoutGlobalScope('branch')->firstOrFail();
+
+        $this->assertSame(50000.0, (float) $fine->paid_amount);
+        $this->assertSame(0.0, $fine->outstanding);
+        // And the fee is credited what it is owed, not a rounding step more.
+        $this->assertSame(700000.0, (float) $this->enrolment->fresh()->paid);
+
+        // The clamp moves attribution, never money: the drawer holds the whole tender.
+        $this->assertSame(750000.0, (float) MainTreasury::withoutGlobalScopes()->first()->balance);
+        $this->assertSame('paid', $this->service()->dues([], 15)->items()[0]->payment_status);
+    }
+
+    /**
+     * The other half of the clamp's contract: it must not be able to swallow a real
+     * unpaid remainder. Here the shortfall is the student's, not the rounding's.
+     */
+    public function test_a_short_tender_leaves_the_fine_open_rather_than_clamping_it_shut(): void
+    {
+        $this->enrolment->update(['total_price' => 700000]);
+
+        // Fee settled first, so there is no surplus on the fee side to draw on.
+        $this->service()->recordPayment($this->student->id, $this->branch->id, $this->employee->id,
+            ['paid_syp_new' => 700000, 'paid_usd' => 0]);
+        $this->levy(50000);
+
+        // $3.33 against a 50,000 fine is 49,950 — 50 short, and genuinely short.
+        $this->service()->recordPayment($this->student->id, $this->branch->id, $this->employee->id,
+            ['paid_usd' => 3.33, 'paid_syp_new' => 0]);
+
+        $fine = StudentFine::withoutGlobalScope('branch')->firstOrFail();
+        $this->assertSame(49950.0, (float) $fine->paid_amount);
+        $this->assertSame(700000.0, (float) $this->enrolment->fresh()->paid);
+
+        // And the 50 is still owed, still payable, and settles the fine when paid.
+        $this->service()->recordPayment($this->student->id, $this->branch->id, $this->employee->id,
+            ['paid_syp_new' => 50, 'paid_usd' => 0]);
+
+        $this->assertSame(50000.0, (float) $fine->fresh()->paid_amount);
+    }
+
     public function test_the_dues_list_counts_unsettled_fines_as_outstanding(): void
     {
         $this->levy();
