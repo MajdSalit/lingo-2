@@ -2,6 +2,8 @@
 
 namespace App\Services\Accountant;
 
+use App\Enums\AttendanceStatus;
+use App\Enums\CertificateRequestStatus;
 use App\Enums\TreasuryCategory;
 use App\Enums\TreasuryLogType;
 use App\Interfaces\Accountant\ExchangeRateServiceInterface;
@@ -11,9 +13,11 @@ use App\Models\Branch;
 use App\Models\EmployeeLedger;
 use App\Models\MainTreasuryLog;
 use App\Models\Student;
+use App\Models\StudentBlacklist;
 use App\Models\StudentCertificateRequest;
 use App\Models\StudentCourse;
 use App\Models\StudentFine;
+use App\Models\StudentSessionReservation;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -782,27 +786,174 @@ class StudentFinanceService implements StudentFinanceServiceInterface
         ];
     }
 
+    /**
+     * What the enrolment still owes, course fee and unsettled fines together.
+     *
+     * The same definition dues() enforces in SQL and statement() reports in its header:
+     * since fines became first-class, student_course.total_price is the COURSE FEE ALONE.
+     * A gate reading total_price - paid therefore waves in a student whose only debt is a
+     * fine, and hands over a certificate with fines still outstanding.
+     */
+    private function outstandingFor(StudentCourse $enrolment): float
+    {
+        // StudentFine carries BelongsToBranch and SoftDeletes, so this is already the
+        // accountant's branch and a withdrawn fine is not a receivable.
+        $finesOutstanding = (float) StudentFine::where('student_course_id', $enrolment->id)
+            ->whereColumn('paid_amount', '<', 'amount')
+            ->get()
+            ->sum(fn (StudentFine $fine) => $fine->outstanding);
+
+        return ((float) $enrolment->total_price - (float) $enrolment->paid) + $finesOutstanding;
+    }
+
     #[Override]
     public function recordAttendance(int $reservationId, int $branchId): array
     {
-        throw new \RuntimeException('Not implemented until Task 7.');
+        $reservation = StudentSessionReservation::with('studentCourse')->findOrFail($reservationId);
+
+        // student_session_reservations has no branch_id and no BelongsToBranch, so the id
+        // alone is institute-wide: without this an accountant could mark a session held at
+        // another branch. The enrolment is where the branch lives — and under an
+        // authenticated accountant the eager load is itself branch-scoped, so a foreign
+        // session arrives here with a NULL studentCourse. Both cases are refused here.
+        $enrolment = $reservation->studentCourse;
+
+        if ($enrolment === null || (int) $enrolment->branch_id !== $branchId) {
+            throw ValidationException::withMessages([
+                'reservation_id' => "Session #{$reservationId} does not belong to your branch.",
+            ]);
+        }
+
+        $remaining = $this->outstandingFor($enrolment);
+
+        // Blacklisting is checked FIRST and reported on its own. A blacklisted student who
+        // also owes money must be turned away for the reason that actually stands,
+        // otherwise the counter sends them off to pay a balance that will not readmit them.
+        if (StudentBlacklist::where('student_id', $enrolment->student_id)->exists()) {
+            return [
+                'is_allowed' => false,
+                'attendance_status' => 'blocked_blacklisted',
+                'remaining_balance_syp_new' => $remaining,
+                'reason' => 'This student is blacklisted.',
+            ];
+        }
+
+        // Owing money mid-course is normal. Entry is refused only once the agreed due date
+        // has passed with a balance still outstanding; a null due date never blocks.
+        //
+        // lt(today()) rather than isPast(): due_date casts to a DATE, i.e. midnight, so
+        // isPast() is already true one minute into the due date itself and would refuse
+        // entry on the very day the money is still owed by.
+        if ($remaining > 0 && $enrolment->due_date !== null && $enrolment->due_date->lt(today())) {
+            return [
+                'is_allowed' => false,
+                'attendance_status' => 'blocked_unpaid',
+                'remaining_balance_syp_new' => $remaining,
+                'reason' => 'Outstanding balance is past its due date.',
+            ];
+        }
+
+        DB::transaction(function () use ($reservation, $enrolment) {
+            $current = $reservation->attended instanceof AttendanceStatus
+                ? $reservation->attended->value
+                : $reservation->attended;
+
+            $reservation->attended = AttendanceStatus::ATTENDED->value;
+            $reservation->save();
+
+            // total_attended_sessions is a running counter the student's progress bar
+            // divides by the course session_count, so a card scanned twice at the door
+            // must not count the same session twice.
+            if ($current !== AttendanceStatus::ATTENDED->value) {
+                $enrolment->increment('total_attended_sessions');
+            }
+        });
+
+        return [
+            'is_allowed' => true,
+            'attendance_status' => AttendanceStatus::ATTENDED->value,
+            'remaining_balance_syp_new' => $remaining,
+            'reason' => null,
+        ];
     }
 
     #[Override]
     public function certificates(array $filters, int $perPage = 15): LengthAwarePaginator
     {
-        throw new \RuntimeException('Not implemented until Task 7.');
+        // StudentCertificateRequest uses BelongsToBranch, so this is already the
+        // accountant's branch.
+        $query = StudentCertificateRequest::with(['studentCourse.student.user', 'studentCourse.course'])
+            ->latest('id');
+
+        if (! empty($filters['status'])) {
+            $query->where('status', $filters['status']);
+        }
+
+        return $query->paginate($perPage);
     }
 
     #[Override]
     public function updateCertificateStatus(int $id, string $status): StudentCertificateRequest
     {
-        throw new \RuntimeException('Not implemented until Task 7.');
+        $request = StudentCertificateRequest::with('studentCourse')->findOrFail($id);
+
+        if ($status === CertificateRequestStatus::RECEIVED->value) {
+            $enrolment = $request->studentCourse;
+
+            if ($enrolment === null) {
+                throw ValidationException::withMessages([
+                    'status' => "Certificate request #{$id} is not linked to an enrolment at your branch, "
+                        .'so its balance cannot be checked.',
+                ]);
+            }
+
+            // Fines included, via outstandingFor(): the certificate is the last piece of
+            // leverage the branch holds, and total_price - paid alone would hand it over
+            // to a student whose fee is settled but whose fines are not.
+            if ($this->outstandingFor($enrolment) > 0) {
+                throw ValidationException::withMessages([
+                    'status' => 'A certificate cannot be handed over while a balance is outstanding.',
+                ]);
+            }
+
+            $request->delivered_at = now();
+        }
+
+        // paid_at exists for the reason the migration gives for both stamps: status says
+        // where the request is, these say when it got there, and updated_at alone loses
+        // the payment date at the next state change. Stamped once only, so re-confirming
+        // a payment cannot move the date the money was taken.
+        if ($status === CertificateRequestStatus::PAID->value && $request->paid_at === null) {
+            $request->paid_at = now();
+        }
+
+        $request->status = $status;
+        $request->save();
+
+        return $request;
     }
 
     #[Override]
     public function withdraw(int $studentId, array $data): StudentCourse
     {
-        throw new \RuntimeException('Not implemented until Task 7.');
+        return DB::transaction(function () use ($studentId, $data) {
+            // The enrolment is the only lock taken here, so this sits at the head of the
+            // canonical enrolment → fines → treasury order and can deadlock with nothing.
+            // It matters because recordPayment() selects the same row through the same
+            // whereNull('withdrawn_at'): the lock is what makes a payment and a withdrawal
+            // arriving together serialise rather than interleave, so the cash either lands
+            // on a live enrolment or is refused against a closed one.
+            $enrolment = $this->activeEnrolment($studentId, lock: true);
+
+            // No refund, by policy. The enrolment is closed and the balance frozen exactly
+            // as it stands — nothing is written to the treasury and no fine is waived — so
+            // the statement still shows what was owed at the moment of withdrawal.
+            $enrolment->withdrawn_at = now();
+            $enrolment->withdrawal_reason = $data['withdrawal_reason'];
+            $enrolment->ended = true;
+            $enrolment->save();
+
+            return $enrolment;
+        });
     }
 }
