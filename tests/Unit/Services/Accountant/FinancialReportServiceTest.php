@@ -2,7 +2,9 @@
 
 namespace Tests\Unit\Services\Accountant;
 
+use App\Decorators\Accountant\FinancialReportService\CachedFinancialReportService;
 use App\Enums\TreasuryLogType;
+use App\Interfaces\Accountant\FinancialReportServiceInterface;
 use App\Models\Branch;
 use App\Models\Course;
 use App\Models\Employee;
@@ -14,6 +16,7 @@ use App\Models\StudentFine;
 use App\Models\TreasuryClosure;
 use App\Services\Accountant\FinancialReportService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Tests\TestCase;
 
 /**
@@ -259,6 +262,47 @@ class FinancialReportServiceTest extends TestCase
         $this->branch('Latakia')->delete();
 
         $this->assertCount(2, $this->service()->branchComparison('2026-08-01', '2026-08-31'));
+    }
+
+    /**
+     * The branch belongs in the summary cache key. Left out, the first accountant to ask
+     * fills one shared entry and every other branch reads their figures for an hour.
+     */
+    public function test_the_summary_cache_key_is_scoped_to_the_branch(): void
+    {
+        $calls = 0;
+        $cached = new CachedFinancialReportService(
+            new class($calls) implements FinancialReportServiceInterface
+            {
+                public function __construct(private int &$calls) {}
+
+                public function summary(int $branchId, string $start, string $end): array
+                {
+                    $this->calls++;
+
+                    return ['branch' => $branchId];
+                }
+
+                public function branchComparison(string $start, string $end): array
+                {
+                    return [];
+                }
+
+                public function export(array $data): array
+                {
+                    return [];
+                }
+            }
+        );
+
+        $this->assertSame(['branch' => 1], $cached->summary(1, '2026-08-01', '2026-08-31'));
+        $this->assertSame(['branch' => 2], $cached->summary(2, '2026-08-01', '2026-08-31'));
+        $this->assertSame(2, $calls);
+
+        // And the second ask for branch 1 is served from cache, not recomputed.
+        $this->assertSame(['branch' => 1], $cached->summary(1, '2026-08-01', '2026-08-31'));
+        $this->assertSame(2, $calls);
+        $this->assertTrue(Cache::has('financial_summary_1_2026-08-01_2026-08-31'));
     }
 
     public function test_export_names_a_file_for_the_requested_format(): void
