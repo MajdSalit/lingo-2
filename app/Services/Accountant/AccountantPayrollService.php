@@ -3,6 +3,7 @@
 namespace App\Services\Accountant;
 
 use App\Enums\AttendanceStatus;
+use App\Enums\AuditAction;
 use App\Enums\PayrollAdvanceStatus;
 use App\Enums\TreasuryCategory;
 use App\Enums\TreasuryLogType;
@@ -17,6 +18,7 @@ use App\Models\Teacher;
 use App\Models\TeacherPayroll;
 use App\Models\TeacherSessionPrice;
 use App\Models\User;
+use App\Services\AuditLogger;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -33,6 +35,10 @@ class AccountantPayrollService implements AccountantPayrollServiceInterface
      */
     public function __construct(
         private readonly TreasuryServiceInterface $treasuryService,
+        // Defaulted to the class the container injects anyway, so the hand-built
+        // instances in the unit tests keep working unchanged; a class-typed parameter is
+        // still resolved through make() when the binding builds this service.
+        private readonly AuditLogger $audit = new AuditLogger,
     ) {}
 
     #[Override]
@@ -98,6 +104,20 @@ class AccountantPayrollService implements AccountantPayrollServiceInterface
 
             $teachers = TeacherPayroll::where('month', $month)->where('year', $year)
                 ->where('status', 'draft')->update(['status' => 'pending_approval']);
+
+            // The period is what this operation was addressed by — there is no single row
+            // behind it, so the entity id is the month itself.
+            $this->audit->record(
+                AuditAction::SUBMIT_PAYROLL->value,
+                'Payrolls',
+                sprintf('%04d-%02d', $year, $month),
+                [
+                    'month' => $month,
+                    'year' => $year,
+                    'employee_rows' => $staff,
+                    'teacher_rows' => $teachers,
+                ],
+            );
 
             return $staff + $teachers;
         });
@@ -199,6 +219,19 @@ class AccountantPayrollService implements AccountantPayrollServiceInterface
                     $months
                 )->update(['status' => 'paid']);
             }
+
+            $this->audit->record(
+                AuditAction::PAYOUT_INSTRUCTOR->value,
+                'Teachers',
+                (string) $teacher->id,
+                [
+                    'branch_id' => $branchId,
+                    'treasury_log_id' => $log->id,
+                    'amount_syp_new' => (float) $log->amount,
+                    'period_start_date' => $data['period_start_date'],
+                    'period_end_date' => $data['period_end_date'],
+                ],
+            );
 
             return $log;
         });
@@ -360,6 +393,22 @@ class AccountantPayrollService implements AccountantPayrollServiceInterface
                     'source_id' => $advance->id,
                 ]);
             }
+
+            // Both outcomes are audited. A rejection moves no money, but "who refused
+            // this advance, and when" is exactly the question an audit trail is asked.
+            $this->audit->record(
+                AuditAction::ACTION_ADVANCE->value,
+                'PayrollAdvances',
+                (string) $advance->id,
+                [
+                    'action' => $action,
+                    'status' => $advance->status instanceof \BackedEnum
+                        ? $advance->status->value
+                        : $advance->status,
+                    'amount' => (float) $advance->amount,
+                    'branch_id' => $advance->branch_id,
+                ],
+            );
 
             return $advance;
         });

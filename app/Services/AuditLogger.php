@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Services\Accountant;
+namespace App\Services;
 
 use App\Models\AuditLog;
 use Illuminate\Support\Facades\Cache;

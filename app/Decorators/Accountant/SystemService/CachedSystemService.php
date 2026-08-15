@@ -3,7 +3,7 @@
 namespace App\Decorators\Accountant\SystemService;
 
 use App\Interfaces\Accountant\SystemServiceInterface;
-use App\Services\Accountant\AuditLogger;
+use App\Services\AuditLogger;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Cache;
 

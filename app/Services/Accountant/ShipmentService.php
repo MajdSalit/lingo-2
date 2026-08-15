@@ -2,6 +2,7 @@
 
 namespace App\Services\Accountant;
 
+use App\Enums\AuditAction;
 use App\Enums\InventoryAdjustmentType;
 use App\Enums\ShipmentStatus;
 use App\Enums\ShipmentTransferType;
@@ -14,6 +15,7 @@ use App\Models\Branch;
 use App\Models\InventoryItem;
 use App\Models\Shipment;
 use App\Models\ShipmentItem;
+use App\Services\AuditLogger;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -61,6 +63,10 @@ class ShipmentService implements ShipmentServiceInterface
     public function __construct(
         private readonly InventoryMovementService $movements,
         private readonly TreasuryServiceInterface $treasuryService,
+        // Defaulted to the class the container injects anyway, so the hand-built
+        // instances in the unit tests keep working unchanged; a class-typed parameter is
+        // still resolved through make() when the binding builds this service.
+        private readonly AuditLogger $audit = new AuditLogger,
     ) {}
 
     /**
@@ -199,6 +205,13 @@ class ShipmentService implements ShipmentServiceInterface
             $this->assertBranchMay($locked, $target, $branchId);
             $this->assertLadderAllows($locked->status, $target);
 
+            // Read off the LOCKED row before it is written, so the line records the
+            // status this transition actually moved away from rather than the one the
+            // unlocked read at the top of the method happened to see.
+            $previousStatus = $locked->status instanceof ShipmentStatus
+                ? $locked->status->value
+                : $locked->status;
+
             $changes = ['status' => $target->value];
 
             if ($target === ShipmentStatus::IN_TRANSIT) {
@@ -217,6 +230,18 @@ class ShipmentService implements ShipmentServiceInterface
             }
 
             $locked->update($changes);
+
+            $this->audit->record(
+                AuditAction::UPDATE_SHIPMENT_STATUS->value,
+                'Shipments',
+                (string) $locked->id,
+                [
+                    'from' => $previousStatus,
+                    'to' => $target->value,
+                    'branch_id' => $branchId,
+                    'treasury_log_id' => $changes['treasury_log_id'] ?? null,
+                ],
+            );
 
             return $this->withContext($locked);
         });

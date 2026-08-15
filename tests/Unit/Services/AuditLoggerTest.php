@@ -1,6 +1,6 @@
 <?php
 
-namespace Tests\Unit\Services\Accountant;
+namespace Tests\Unit\Services;
 
 use App\Decorators\Accountant\SystemService\CachedSystemService;
 use App\Enums\AuditAction;
@@ -9,8 +9,8 @@ use App\Models\AuditLog;
 use App\Models\Branch;
 use App\Models\Employee;
 use App\Models\User;
-use App\Services\Accountant\AuditLogger;
 use App\Services\Accountant\SystemService;
+use App\Services\AuditLogger;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;

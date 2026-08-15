@@ -3,6 +3,7 @@
 namespace App\Services\Accountant;
 
 use App\Enums\AttendanceStatus;
+use App\Enums\AuditAction;
 use App\Enums\CertificateRequestStatus;
 use App\Enums\TreasuryCategory;
 use App\Enums\TreasuryLogType;
@@ -19,6 +20,7 @@ use App\Models\StudentCourse;
 use App\Models\StudentFine;
 use App\Models\StudentSessionReservation;
 use App\Models\User;
+use App\Services\AuditLogger;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
@@ -30,9 +32,16 @@ use Override;
 
 class StudentFinanceService implements StudentFinanceServiceInterface
 {
+    /**
+     * $audit is defaulted to the class the container would inject anyway: the unit tests
+     * build this service by hand and a required parameter would have rewritten every one
+     * of them. A class-typed parameter is still resolved through make(), so the bound
+     * pipeline gets the container's instance and the default is only ever a fallback.
+     */
     public function __construct(
         private readonly TreasuryServiceInterface $treasuryService,
         private readonly ExchangeRateServiceInterface $exchangeRateService,
+        private readonly AuditLogger $audit = new AuditLogger,
     ) {}
 
     /**
@@ -424,7 +433,27 @@ class StudentFinanceService implements StudentFinanceServiceInterface
             // tender_parent_id, so StudentPaymentResource can list the other voucher in
             // related_voucher_ids and receipt() can total the whole tender. Both logs
             // are on the statement, as before.
-            return $feeLog ?? $fineLog;
+            $voucher = $feeLog ?? $fineLog;
+
+            // Keyed on the STUDENT, not the voucher: withdraw_student and adjust_student
+            // key the same way, so one entity_id answers "what has been done to student
+            // 42?" across all three. The voucher ids are in the metadata, and the
+            // treasury's own record_transaction line carries them as its entity.
+            $this->audit->record(
+                AuditAction::RECORD_PAYMENT->value,
+                'Students',
+                (string) $studentId,
+                [
+                    'amount_syp_new' => $amount,
+                    'paid_usd' => $usd,
+                    'paid_syp_new' => $sypNew,
+                    'fee_voucher_id' => $feeLog?->id,
+                    'fine_voucher_id' => $fineLog?->id,
+                    'enrolment_id' => $enrolment->id,
+                ],
+            );
+
+            return $voucher;
         });
     }
 
@@ -582,6 +611,20 @@ class StudentFinanceService implements StudentFinanceServiceInterface
 
             $fine->treasury_log_id = $log->id;
             $fine->save();
+
+            $this->audit->record(
+                AuditAction::ADJUST_STUDENT->value,
+                'Students',
+                (string) $studentId,
+                [
+                    'type' => $data['type'],
+                    'amount_syp_new' => $amount,
+                    'reason' => $data['reason'],
+                    'fine_id' => $fine->id,
+                    'treasury_log_id' => $log->id,
+                    'enrolment_id' => $enrolment->id,
+                ],
+            );
 
             return $log;
         });
@@ -1035,6 +1078,22 @@ class StudentFinanceService implements StudentFinanceServiceInterface
             $enrolment->withdrawal_reason = $data['withdrawal_reason'];
             $enrolment->ended = true;
             $enrolment->save();
+
+            $this->audit->record(
+                AuditAction::WITHDRAW_STUDENT->value,
+                'Students',
+                (string) $studentId,
+                [
+                    'enrolment_id' => $enrolment->id,
+                    'withdrawal_reason' => $data['withdrawal_reason'],
+                    // Frozen off the row already in hand — no extra query. An argument
+                    // is evaluated BEFORE record() is entered, so anything that could
+                    // throw here would throw OUTSIDE the logger's guard and take the
+                    // withdrawal down with it. Only loaded attributes go in metadata.
+                    'total_price' => (float) $enrolment->total_price,
+                    'paid' => (float) $enrolment->paid,
+                ],
+            );
 
             return $enrolment;
         });

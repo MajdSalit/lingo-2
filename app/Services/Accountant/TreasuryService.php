@@ -2,6 +2,7 @@
 
 namespace App\Services\Accountant;
 
+use App\Enums\AuditAction;
 use App\Enums\TreasuryCategory;
 use App\Enums\TreasuryLogType;
 use App\Interfaces\Accountant\ExchangeRateServiceInterface;
@@ -12,6 +13,7 @@ use App\Models\StudentCourse;
 use App\Models\StudentFine;
 use App\Models\TreasuryClosure;
 use App\Models\UsdBanknoteSerial;
+use App\Services\AuditLogger;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -20,8 +22,17 @@ use Override;
 
 class TreasuryService implements TreasuryServiceInterface
 {
+    /**
+     * The audit writer is DEFAULTED, and the default is the very class the container
+     * would inject. A dozen unit tests build this service by hand — `new
+     * TreasuryService(new ExchangeRateService)` — and a required parameter would have
+     * rewritten every one of them for no behavioural gain. Laravel resolves a
+     * class-typed parameter through make() regardless of the default, so the binding,
+     * the decorators and the tests all end up with a real writer.
+     */
     public function __construct(
         private readonly ExchangeRateServiceInterface $exchangeRateService,
+        private readonly AuditLogger $audit = new AuditLogger,
     ) {}
 
     #[Override]
@@ -150,6 +161,21 @@ class TreasuryService implements TreasuryServiceInterface
                 ]);
             }
 
+            // Inside this transaction and at the end of it: a voucher that rolls back
+            // must not leave a line claiming the drawer moved. record() swallows its own
+            // failures, so it cannot roll the voucher back in the other direction.
+            $this->audit->record(
+                AuditAction::RECORD_TRANSACTION->value,
+                'TreasuryTransactions',
+                (string) $log->id,
+                [
+                    'branch_id' => $branchId,
+                    'transaction_type' => $type,
+                    'amount' => $amount,
+                    'category' => $data['category'] ?? null,
+                ],
+            );
+
             return $log;
         });
     }
@@ -231,6 +257,20 @@ class TreasuryService implements TreasuryServiceInterface
                 ? $original->amount
                 : -$original->amount;
             $treasury->save();
+
+            // The contract's own example of an audit line (spec §2.3). The entity is the
+            // voucher that was REVERSED, not the reversing one — that is the id an
+            // auditor asking "who undid this?" already has in front of them.
+            $this->audit->record(
+                AuditAction::REVERSE_TRANSACTION->value,
+                'TreasuryTransactions',
+                (string) $original->id,
+                [
+                    'reversal_id' => $reversal->id,
+                    'amount' => (float) $original->amount,
+                    'reason' => $reason,
+                ],
+            );
 
             return $reversal;
         });
@@ -399,7 +439,7 @@ class TreasuryService implements TreasuryServiceInterface
 
         $actual = (float) $data['actual_syp_new'];
 
-        return TreasuryClosure::create([
+        $closure = TreasuryClosure::create([
             'branch_id' => $branchId,
             'treasury_id' => $data['treasury_id'],
             'employee_id' => $employeeId,
@@ -410,6 +450,24 @@ class TreasuryService implements TreasuryServiceInterface
             'notes' => $data['notes'] ?? null,
             'is_locked' => true,
         ]);
+
+        // No DB::transaction() to sit inside — a closure is one insert — so the line goes
+        // straight after it. The ordering property still holds: an insert that throws
+        // never reaches this statement.
+        $this->audit->record(
+            AuditAction::CLOSE_TREASURY->value,
+            'TreasuryClosures',
+            (string) $closure->id,
+            [
+                'treasury_id' => $data['treasury_id'],
+                'closure_date' => $date,
+                'expected_syp_new' => $expected,
+                'actual_syp_new' => $actual,
+                'discrepancy' => $actual - $expected,
+            ],
+        );
+
+        return $closure;
     }
 
     #[Override]

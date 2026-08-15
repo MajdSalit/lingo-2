@@ -2,6 +2,7 @@
 
 namespace App\Services\Accountant;
 
+use App\Enums\AuditAction;
 use App\Enums\InventoryAdjustmentType;
 use App\Enums\ShipmentStatus;
 use App\Enums\ShipmentTransferType;
@@ -19,6 +20,7 @@ use App\Models\Shipment;
 use App\Models\ShipmentItem;
 use App\Models\Student;
 use App\Models\StudentDeliverable;
+use App\Services\AuditLogger;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -82,6 +84,10 @@ class InventoryService implements InventoryServiceInterface
     public function __construct(
         private readonly InventoryMovementService $movements,
         private readonly StudentFinanceServiceInterface $studentFinance,
+        // Defaulted to the class the container injects anyway, so the hand-built
+        // instances in the unit tests keep working unchanged; a class-typed parameter is
+        // still resolved through make() when the binding builds this service.
+        private readonly AuditLogger $audit = new AuditLogger,
     ) {}
 
     /**
@@ -362,14 +368,34 @@ class InventoryService implements InventoryServiceInterface
         // and the running total as two statements and refuses to run without one. Note
         // that a MISSING wrapper here would pass every test — RefreshDatabase already
         // holds a transaction, so the guard inside apply() is inert under test.
-        $adjustment = DB::transaction(fn () => $this->movements->apply(
-            (int) $item->id,
-            $branchId,
-            (int) ($data['quantityChange'] ?? 0),
-            $type,
-            $employeeId,
-            ['reason' => $data['reason'] ?? null],
-        ));
+        // The arrow function became a block for one reason: the audit line belongs
+        // INSIDE this transaction, at the end, so a write-off that rolls back leaves no
+        // line claiming the shelf moved. Nothing else about the call changed.
+        $adjustment = DB::transaction(function () use ($item, $branchId, $data, $type, $employeeId) {
+            $adjustment = $this->movements->apply(
+                (int) $item->id,
+                $branchId,
+                (int) ($data['quantityChange'] ?? 0),
+                $type,
+                $employeeId,
+                ['reason' => $data['reason'] ?? null],
+            );
+
+            $this->audit->record(
+                AuditAction::ADJUST_INVENTORY->value,
+                'InventoryAdjustments',
+                (string) $adjustment->id,
+                [
+                    'branch_id' => $branchId,
+                    'inventory_item_id' => (int) $item->id,
+                    'quantity_change' => (int) ($data['quantityChange'] ?? 0),
+                    'type' => $type->value,
+                    'reason' => $data['reason'] ?? null,
+                ],
+            );
+
+            return $adjustment;
+        });
 
         // For the resource's item_code / item_title. withTrashed() so writing off the last
         // copies of a retired catalogue entry still names what was written off.
@@ -487,6 +513,20 @@ class InventoryService implements InventoryServiceInterface
                 $this->movements->applyMany($movements, $employeeId);
             }
 
+            // No single row to name: a reconciliation is a branch-wide count, so the
+            // entity is the branch and the shape of the count is in the metadata.
+            $this->audit->record(
+                AuditAction::APPLY_RECONCILIATION->value,
+                'InventoryPhysicalCounts',
+                (string) $branchId,
+                [
+                    'branch_id' => $branchId,
+                    'counted_items' => $counted->count(),
+                    'adjusted_items' => count($movements),
+                    'applied' => $apply,
+                ],
+            );
+
             // How many items were really adjusted, which is what the contract's
             // `adjustedItemsCount` reports — a shelf that already agreed with the count is
             // not one of them, and with `apply: false` none of them are.
@@ -578,6 +618,18 @@ class InventoryService implements InventoryServiceInterface
                 // it are navigable in both directions.
                 'inventory_adjustment_id' => $adjustment->id,
             ]);
+
+            $this->audit->record(
+                AuditAction::CLAIM_DELIVERABLE->value,
+                'StudentDeliverables',
+                (string) $deliverable->id,
+                [
+                    'student_id' => (int) $student->id,
+                    'inventory_item_id' => (int) $item->id,
+                    'quantity' => $quantity,
+                    'branch_id' => $branchId,
+                ],
+            );
 
             // Set, not re-queried: the resource reads remaining_stock off the adjustment,
             // and re-reading inventory_stocks would report a quantity a later movement had
