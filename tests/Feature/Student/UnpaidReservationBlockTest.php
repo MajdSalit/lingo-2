@@ -212,4 +212,38 @@ class UnpaidReservationBlockTest extends TestCase
 
         $this->book(2)->assertStatus(201);
     }
+
+    /**
+     * student_course has no unique index on (student_id, course_id) and re-enrolment is
+     * expected, so bookSession() must pick the LIVE enrolment. Selecting on the bare pair
+     * returned the lowest id — a withdrawn, fully settled row — and the guard, reading
+     * that row, saw nothing outstanding and waved every booking through. The reservations
+     * were attached to the dead enrolment too, which would carry into attendance.
+     */
+    public function test_a_re_enrolled_student_books_against_the_live_enrolment(): void
+    {
+        $this->policy(allowance: 1);
+
+        // The setUp row becomes the history: withdrawn last month, fully settled.
+        $this->enrolment->update(['paid' => 1000, 'withdrawn_at' => now()->subMonth()]);
+
+        $live = StudentCourse::withoutGlobalScopes()->create([
+            'student_id' => $this->student->id, 'course_id' => $this->course->id,
+            'branch_id' => $this->branch->id, 'start_date' => now()->toDateString(),
+            'paid' => 0, 'total_price' => 1000,
+        ]);
+
+        $this->book(1)->assertStatus(201);
+
+        // The allowance is 1 and the live enrolment owes 1000, so the second booking is
+        // refused. Against the withdrawn row it was allowed, indefinitely.
+        $this->book(2)
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('enrolment');
+
+        $this->assertDatabaseHas('student_session_reservations', ['student_course_id' => $live->id]);
+        $this->assertDatabaseMissing('student_session_reservations', [
+            'student_course_id' => $this->enrolment->id,
+        ]);
+    }
 }

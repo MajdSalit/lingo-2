@@ -161,9 +161,20 @@ class StudentSessionService implements StudentSessionServiceInterface
             // SoftDeletes; student_course has withdrawn_at and no deleted_at column, so
             // there was no SoftDeletes scope to strip. The narrowing is correct as
             // hygiene, not as a bug fix.
+            //
+            // whereNull('withdrawn_at') + latest('id') mirrors
+            // StudentFinanceService::activeEnrolment(). student_course carries no unique
+            // index on (student_id, course_id) and re-enrolment is expected, so the bare
+            // pair matched the LOWEST-id row: a student who had withdrawn from a course
+            // and re-enrolled booked against the dead enrolment. Because the settled old
+            // row shows nothing outstanding, the unpaid-balance guard below read it and
+            // waved every booking through, and the reservations were attached to an
+            // enrolment nobody is teaching.
             $enrolment = StudentCourse::withoutGlobalScope('branch')
                 ->where('student_id', $studentId)
                 ->where('course_id', $data['course_id'])
+                ->whereNull('withdrawn_at')
+                ->latest('id')
                 ->firstOrFail();
 
             $this->assertReservationAllowed($enrolment);
