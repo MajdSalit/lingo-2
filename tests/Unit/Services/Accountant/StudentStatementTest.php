@@ -199,4 +199,56 @@ class StudentStatementTest extends TestCase
         $this->assertSame(500000.0, $stats()['today_income_syp_new']);
         $this->assertSame(375000.0, $stats()['fine_income_syp_new']);
     }
+
+    /**
+     * The source_type/source_id guard alone was not enough, because a reversal copies
+     * BOTH from the payment it reverses. It sailed through and printed as a receipt: the
+     * student's name and code above a positive total_amount_syp_new, for money that went
+     * OUT of the drawer. Handed to a student it reads as a second payment; filed, it
+     * double-counts one.
+     *
+     * Direction is what separates the two, so direction is what is checked.
+     */
+    public function test_a_reversal_has_no_student_receipt(): void
+    {
+        $payment = $this->service()->recordPayment($this->student->id, $this->branch->id,
+            $this->employee->id, ['paid_syp_new' => 4500000, 'paid_usd' => 0]);
+
+        $reversal = (new TreasuryService(new ExchangeRateService))
+            ->reverse($payment->id, $this->employee->id, 'Paid by the wrong student');
+
+        // It really does look like a student payment to the earlier guard.
+        $this->assertSame('student_course', $reversal->source_type);
+        $this->assertNotNull($reversal->source_id);
+
+        // The original still prints — this refuses the reversal, not the pair.
+        $this->assertSame(4500000.0, $this->service()->receipt($payment->id)['total_amount_syp_new']);
+
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage("is the reversal of payment #{$payment->id}");
+
+        $this->service()->receipt($reversal->id);
+    }
+
+    /**
+     * The same direction check, reached by a voucher that is not a reversal: an expense
+     * booked against an enrolment. The message must not call it a reversal.
+     */
+    public function test_an_expense_against_an_enrolment_has_no_student_receipt(): void
+    {
+        $enrolment = StudentCourse::withoutGlobalScopes()->firstOrFail();
+
+        $refund = (new TreasuryService(new ExchangeRateService))
+            ->record($this->branch->id, $this->employee->id, [
+                'transaction_type' => TreasuryLogType::EXPENSE->value,
+                'category' => 'refund', 'title' => 'Cash refund',
+                'description' => 'Withdrew from the course', 'paid_syp_new' => 100000,
+                'source_type' => 'student_course', 'source_id' => $enrolment->id,
+            ]);
+
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('pays money out');
+
+        $this->service()->receipt($refund->id);
+    }
 }

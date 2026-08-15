@@ -696,6 +696,26 @@ class StudentFinanceService implements StudentFinanceServiceInterface
             ]);
         }
 
+        // Direction, checked separately, because the guard above cannot see it. A REVERSAL
+        // copies source_type AND source_id from the payment it reverses, so it sails
+        // through and prints: the student's name and code over a positive
+        // total_amount_syp_new, for money that went OUT of the drawer. Handed to a student
+        // that reads as a second payment; filed, it double-counts one. Anything else
+        // booked out against an enrolment — a refund, a withdrawal settlement — is refused
+        // for the same reason, worded for what it actually is.
+        $type = $log->transaction_type instanceof TreasuryLogType
+            ? $log->transaction_type->value
+            : $log->transaction_type;
+
+        if ($type !== TreasuryLogType::INCOME->value) {
+            throw ValidationException::withMessages([
+                'receipt' => $log->reversal_of_id !== null
+                    ? "Voucher #{$log->id} is the reversal of payment #{$log->reversal_of_id}, not a "
+                        .'payment, so it has no student receipt. Print the original instead.'
+                    : "Voucher #{$log->id} pays money out, so it has no student receipt.",
+            ]);
+        }
+
         $enrolment = StudentCourse::with(['student.user', 'course'])->findOrFail($log->source_id);
         $student = $enrolment->student->user;
         $cashier = $log->executedBy?->user;
