@@ -2,6 +2,8 @@
 
 namespace App\Providers;
 
+use App\Decorators\Accountant\AccountantPayrollService\CachedAccountantPayrollService;
+use App\Decorators\Accountant\AccountantPayrollService\LoggedAccountantPayrollService;
 use App\Decorators\Accountant\ExchangeRateService\CachedExchangeRateService;
 use App\Decorators\Accountant\ExchangeRateService\LoggedExchangeRateService;
 use App\Decorators\Accountant\StudentFinanceService\CachedStudentFinanceService;
@@ -38,6 +40,7 @@ use App\Decorators\Student\StudentSessionService\CachedStudentSessionService;
 use App\Decorators\Student\StudentSessionService\LoggedStudentSessionService;
 use App\Decorators\Student\StudentToolsService\CachedStudentToolsService;
 use App\Decorators\Student\StudentToolsService\LoggedStudentToolsService;
+use App\Interfaces\Accountant\AccountantPayrollServiceInterface;
 use App\Interfaces\Accountant\ExchangeRateServiceInterface;
 use App\Interfaces\Accountant\StudentFinanceServiceInterface;
 use App\Interfaces\Accountant\TreasuryServiceInterface;
@@ -66,6 +69,7 @@ use App\Interfaces\Student\StudentNotificationServiceInterface;
 use App\Interfaces\Student\StudentProfileServiceInterface;
 use App\Interfaces\Student\StudentSessionServiceInterface;
 use App\Interfaces\Student\StudentToolsServiceInterface;
+use App\Services\Accountant\AccountantPayrollService;
 use App\Services\Accountant\ExchangeRateService;
 use App\Services\Accountant\StudentFinanceService;
 use App\Services\Accountant\TreasuryService;
@@ -250,6 +254,12 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(StudentFinanceServiceInterface::class, function ($app) {
             return new LoggedStudentFinanceService(
                 new CachedStudentFinanceService($app->make(StudentFinanceService::class))
+            );
+        });
+
+        $this->app->bind(AccountantPayrollServiceInterface::class, function ($app) {
+            return new LoggedAccountantPayrollService(
+                new CachedAccountantPayrollService($app->make(AccountantPayrollService::class))
             );
         });
     }

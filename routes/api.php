@@ -3,6 +3,8 @@
 use App\Http\Controllers\Api\Accountant\BootstrapController;
 use App\Http\Controllers\Api\Accountant\CertificateController;
 use App\Http\Controllers\Api\Accountant\ExchangeRateController;
+// Aliased: App\Http\Controllers\Api\Admin\PayrollController already owns the bare name below.
+use App\Http\Controllers\Api\Accountant\PayrollController as AccountantPayrollController;
 use App\Http\Controllers\Api\Accountant\StudentFinanceController;
 use App\Http\Controllers\Api\Accountant\TreasuryController;
 use App\Http\Controllers\Api\Admin\CourseController;
@@ -175,6 +177,10 @@ Route::middleware('auth:sanctum')->group(function () {
 
         Route::get('/certificates', [CertificateController::class, 'index']);
         Route::put('/certificates/{id}/status', [CertificateController::class, 'updateStatus']);
+
+        Route::get('/payroll/consolidated', [AccountantPayrollController::class, 'consolidated']);
+        Route::post('/payroll/consolidated/submit-for-approval', [AccountantPayrollController::class, 'submit']);
+        Route::get('/payroll/deductions-log', [AccountantPayrollController::class, 'deductions']);
     });
 
 });
