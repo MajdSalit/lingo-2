@@ -5,10 +5,9 @@ namespace App\Interfaces\Admin;
 interface PayrollApprovalServiceInterface
 {
     /**
-     * Approve a pending payroll for a specific domain.
-     *
-     * @param  string  $domain  ('teacher' or 'employee')
-     * @return bool True if successfully approved, False if not found or invalid state.
+     * Bulk-flips pending_approval → approved for both payroll tables for one month.
+     * `approvePayroll(string, int)` was declared here but never implemented, which made
+     * the concrete class unresolvable; the routes were commented out so it never fired.
      */
-    public function approvePayroll(string $domain, int $id): bool;
+    public function approveMonth(string $monthString): array;
 }
