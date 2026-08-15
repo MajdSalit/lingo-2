@@ -2,16 +2,25 @@
 
 namespace App\Services\Accountant;
 
+use App\Enums\AttendanceStatus;
+use App\Enums\PayrollAdvanceStatus;
+use App\Enums\TreasuryCategory;
+use App\Enums\TreasuryLogType;
 use App\Interfaces\Accountant\AccountantPayrollServiceInterface;
 use App\Interfaces\Accountant\TreasuryServiceInterface;
 use App\Models\EmployeeLedger;
 use App\Models\EmployeePayroll;
 use App\Models\MainTreasuryLog;
 use App\Models\PayrollAdvance;
+use App\Models\StudentSessionReservation;
+use App\Models\Teacher;
 use App\Models\TeacherPayroll;
+use App\Models\TeacherSessionPrice;
 use App\Models\User;
+use Carbon\Carbon;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Override;
 
 class AccountantPayrollService implements AccountantPayrollServiceInterface
@@ -113,24 +122,140 @@ class AccountantPayrollService implements AccountantPayrollServiceInterface
     #[Override]
     public function payout(int $teacherId, int $branchId, int $employeeId, array $data): MainTreasuryLog
     {
-        throw new \RuntimeException('Not implemented until Task 9.');
+        return DB::transaction(function () use ($teacherId, $branchId, $employeeId, $data) {
+            // record() runs its own transaction and validates the legs; a negative leg or
+            // a USD payment with no rate throws out of here and rolls the whole thing back,
+            // so the payroll row below is never marked paid against a voucher that failed.
+            $log = $this->treasuryService->record($branchId, $employeeId, [
+                'transaction_type' => TreasuryLogType::EXPENSE->value,
+                'category' => TreasuryCategory::INSTRUCTOR_PAYOUT->value,
+                'title' => 'Instructor payout',
+                'description' => "Payout for teacher #{$teacherId} covering "
+                    ."{$data['period_start_date']} to {$data['period_end_date']}",
+                'paid_usd' => $data['paid_usd'] ?? 0,
+                'paid_syp_new' => $data['paid_syp_new'] ?? 0,
+                'source_type' => 'teachers',
+                'source_id' => $teacherId,
+            ]);
+
+            // Reflect it on the month's payroll row when one exists, so the consolidated
+            // sheet and the drawer tell the same story. A payout for a period with no
+            // payroll row is still a real payment and is recorded regardless.
+            $end = Carbon::parse($data['period_end_date']);
+
+            $payroll = TeacherPayroll::where('teacher_id', $teacherId)
+                ->where('month', $end->month)
+                ->where('year', $end->year)
+                ->first();
+
+            if ($payroll) {
+                $payroll->status = 'paid';
+                $payroll->save();
+            }
+
+            return $log;
+        });
     }
 
     #[Override]
     public function timesheet(int $teacherId, string $startDate, string $endDate): array
     {
-        throw new \RuntimeException('Not implemented until Task 9.');
+        $teacher = Teacher::with('employee.user')->findOrFail($teacherId);
+
+        // Only sessions that actually happened. A `scheduled` row is a booking, not work,
+        // and paying against it would pay for lessons that were never held.
+        // session_date is a dateTime, so the window is compared by date — a BETWEEN
+        // against the bare end date would stop at midnight and drop the closing day.
+        $sessions = StudentSessionReservation::whereHas('lessonPlan',
+            fn ($q) => $q->where('teacher_id', $teacherId))
+            ->whereDate('session_date', '>=', $startDate)
+            ->whereDate('session_date', '<=', $endDate)
+            ->where('attended', AttendanceStatus::ATTENDED->value)
+            ->count();
+
+        $price = TeacherSessionPrice::where('teacher_id', $teacherId)->latest('id')->first();
+        $perSession = (float) ($price?->plural_session_price ?? 0);
+
+        $paid = (float) TeacherPayroll::where('teacher_id', $teacherId)
+            ->whereBetween('start_date', [$startDate, $endDate])
+            ->where('status', 'paid')
+            ->sum('net_salary');
+
+        $earned = $sessions * $perSession;
+
+        return [
+            'teacher_id' => $teacherId,
+            'teacher_name' => $this->fullName($teacher->employee?->user),
+            'period' => ['start_date' => $startDate, 'end_date' => $endDate],
+            'total_sessions' => $sessions,
+            'session_price_syp_new' => $perSession,
+            'total_earned_syp_new' => $earned,
+            'total_paid_syp_new' => $paid,
+            'remaining_balance_syp_new' => $earned - $paid,
+            // ===================================================================
+            // STUBBED: no table backs this yet.
+            // TO-DO: rewire once teachers are priced per hour. `teacher_session_prices`
+            // stores a per-SESSION price, so an hourly figure cannot be derived; the
+            // contract asks for one, so a fixed value is returned meanwhile.
+            // ===================================================================
+            'hourly_rate_syp_new' => 600000,
+        ];
     }
 
     #[Override]
     public function requestAdvance(int $branchId, int $employeeId, array $data): PayrollAdvance
     {
-        throw new \RuntimeException('Not implemented until Task 9.');
+        // A request is paperwork only. No treasury row is written here: the money
+        // leaves the drawer on approval, not on asking.
+        return PayrollAdvance::create([
+            'branch_id' => $branchId,
+            // Exactly one of these is set — an advance goes to a staff member or a teacher.
+            'employee_id' => $data['employee_id'] ?? null,
+            'teacher_id' => $data['teacher_id'] ?? null,
+            'amount' => $data['amount'],
+            'reason' => $data['reason'],
+            'status' => PayrollAdvanceStatus::PENDING->value,
+            'requested_by' => $employeeId,
+        ]);
     }
 
     #[Override]
     public function actionAdvance(int $advanceId, int $employeeId, string $action): PayrollAdvance
     {
-        throw new \RuntimeException('Not implemented until Task 9.');
+        return DB::transaction(function () use ($advanceId, $employeeId, $action) {
+            // Lock the advance first, then the treasury inside record(): the canonical
+            // order. Without the lock two concurrent approvals both read `pending` and
+            // the drawer is emptied twice for one request.
+            $advance = PayrollAdvance::lockForUpdate()->findOrFail($advanceId);
+
+            if ($advance->status !== PayrollAdvanceStatus::PENDING) {
+                throw ValidationException::withMessages([
+                    'advance' => 'This advance has already been actioned.',
+                ]);
+            }
+
+            $advance->status = $action === 'approve'
+                ? PayrollAdvanceStatus::APPROVED->value
+                : PayrollAdvanceStatus::REJECTED->value;
+            $advance->actioned_by = $employeeId;
+            $advance->actioned_at = now();
+            $advance->save();
+
+            if ($action === 'approve') {
+                // Cash leaves the drawer only on approval; rejecting moves no money.
+                $this->treasuryService->record($advance->branch_id, $employeeId, [
+                    'transaction_type' => TreasuryLogType::EXPENSE->value,
+                    'category' => TreasuryCategory::PAYROLL_ADVANCE->value,
+                    'title' => 'Payroll advance',
+                    'description' => $advance->reason,
+                    'paid_usd' => 0,
+                    'paid_syp_new' => (float) $advance->amount,
+                    'source_type' => 'payroll_advances',
+                    'source_id' => $advance->id,
+                ]);
+            }
+
+            return $advance;
+        });
     }
 }

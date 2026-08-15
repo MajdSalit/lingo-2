@@ -115,11 +115,16 @@ class AccountantPayrollServiceTest extends TestCase
         $this->assertSame('Late arrival deduction', $page->items()[0]->description);
     }
 
-    public function test_the_task_nine_methods_refuse_rather_than_pretend(): void
+    /**
+     * Was a placeholder asserting the Task-9 methods threw. They are implemented now, so
+     * it asserts the seam is live instead of deleting the coverage outright; the money
+     * paths themselves are covered in PayrollAdvanceTest.
+     */
+    public function test_the_remaining_payroll_methods_are_wired_up(): void
     {
-        $this->expectException(\RuntimeException::class);
-        $this->expectExceptionMessage('Not implemented until Task 9.');
+        $sheet = $this->service()->timesheet($this->teacher->id, '2026-08-01', '2026-08-31');
 
-        $this->service()->timesheet($this->teacher->id, '2026-08-01', '2026-08-31');
+        $this->assertSame($this->teacher->id, $sheet['teacher_id']);
+        $this->assertSame(0, $sheet['total_sessions']);
     }
 }
