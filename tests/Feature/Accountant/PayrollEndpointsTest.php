@@ -448,4 +448,46 @@ class PayrollEndpointsTest extends TestCase
 
         $this->assertDatabaseCount('payroll_advances', 0);
     }
+
+    /**
+     * The other half of the hole StorePayrollAdvanceRequest closed, and the more
+     * expensive half: a payout moves considerably more cash than an advance, and the id
+     * arrives as a ROUTE PARAMETER, so no exists: rule stands between the request and
+     * Teacher::findOrFail(). Left institute-wide, an accountant in branch A paid a
+     * branch-B teacher out of A's drawer — and the TeacherPayroll flip that follows IS
+     * branch-scoped, so the cash left A with nothing on any sheet recording it while B
+     * could still pay the same teacher.
+     *
+     * 404, not 422: the id is a route parameter, and an unknown teacher already answers
+     * 404 here.
+     */
+    public function test_a_payout_for_another_branch_teacher_is_404_and_leaves_the_drawer_alone(): void
+    {
+        $outsider = Teacher::create([
+            'employee_id' => Employee::factory()->create([
+                'branch_id' => Branch::factory()->create()->id,
+            ])->id,
+        ]);
+
+        $this->postJson("/api/accountant/financials/instructors/{$outsider->id}/payout", [
+            'paid_syp_new' => 25000000,
+            'period_start_date' => '2026-08-01', 'period_end_date' => '2026-08-31',
+        ])->assertStatus(404);
+
+        $this->assertDatabaseCount('main_treasury_logs', 0);
+        $this->assertSame(0.0, (float) MainTreasury::withoutGlobalScopes()->first()->balance);
+    }
+
+    /** The same unscoped read on the reporting side. No cash, but it is still branch-B earnings. */
+    public function test_a_timesheet_for_another_branch_teacher_is_404(): void
+    {
+        $outsider = Teacher::create([
+            'employee_id' => Employee::factory()->create([
+                'branch_id' => Branch::factory()->create()->id,
+            ])->id,
+        ]);
+
+        $this->getJson("/api/accountant/instructors/{$outsider->id}/timesheet"
+            .'?start_date=2026-08-01&end_date=2026-08-31')->assertStatus(404);
+    }
 }

@@ -120,16 +120,50 @@ class AccountantPayrollService implements AccountantPayrollServiceInterface
         return $query->paginate($perPage);
     }
 
+    /**
+     * Teachers belonging to a branch.
+     *
+     * `teachers` has no branch_id and no BelongsToBranch by design, so a teacher reaches
+     * its branch one join out, through its employee row. Two ways in, because the two
+     * callers have different information:
+     *
+     * - With an explicit $branchId (payout(), which is handed one by the controller) the
+     *   subquery from StorePayrollAdvanceRequest is mirrored exactly. It runs on the query
+     *   BUILDER, so Employee's global scope does not apply and is not wanted — the branch
+     *   is stated, not inferred.
+     * - Without one (timesheet(), whose signature carries no branch) the scoping falls to
+     *   whereHas('employee'), which DOES pick up Employee's BelongsToBranch and so filters
+     *   to the authenticated employee's branch. With no authenticated user — seeders and
+     *   unit tests — it degrades to "has an employee row", exactly as every other implicit
+     *   branch scope in this application does.
+     */
+    private function branchTeachers(?int $branchId = null): Builder
+    {
+        if ($branchId === null) {
+            return Teacher::whereHas('employee');
+        }
+
+        return Teacher::whereIn('employee_id', fn ($sub) => $sub->select('id')
+            ->from('employees')->where('branch_id', $branchId));
+    }
+
     #[Override]
     public function payout(int $teacherId, int $branchId, int $employeeId, array $data): MainTreasuryLog
     {
-        // Resolved before a single piaster leaves the drawer. The id arrives straight off
-        // the route with no model binding and no exists: rule, so without this a payout to
-        // a teacher who does not exist debited the drawer and wrote a voucher carrying
-        // source_id=999999 that could never be reconciled. Teacher carries no
-        // BelongsToBranch (the table has no branch_id), so this is an institute-wide
-        // lookup — the same one timesheet() already does.
-        $teacher = Teacher::findOrFail($teacherId);
+        // Resolved before a single piaster leaves the drawer, and resolved WITHIN THE
+        // CALLER'S BRANCH. The id arrives straight off the route with no model binding and
+        // no exists: rule, so without this a payout to a teacher who does not exist debited
+        // the drawer and wrote a voucher carrying source_id=999999 that could never be
+        // reconciled — and a payout to a teacher at ANOTHER branch debited this branch's
+        // drawer for someone on nobody's sheet here. The TeacherPayroll flip below IS
+        // branch-scoped, which makes that worse rather than better: the cash left branch A
+        // with no row anywhere recording it, and branch B could still pay the same teacher.
+        //
+        // This is the hole StorePayrollAdvanceRequest closed for advances, on an endpoint
+        // moving considerably more cash. findOrFail gives 404, matching the existing
+        // unknown-teacher behaviour, rather than the 422 an exists: rule would give — the
+        // id is a route parameter, not a field.
+        $teacher = $this->branchTeachers($branchId)->findOrFail($teacherId);
 
         return DB::transaction(function () use ($teacher, $branchId, $employeeId, $data) {
             // record() runs its own transaction and validates the legs; a negative leg or
@@ -212,7 +246,11 @@ class AccountantPayrollService implements AccountantPayrollServiceInterface
     #[Override]
     public function timesheet(int $teacherId, string $startDate, string $endDate): array
     {
-        $teacher = Teacher::with('employee.user')->findOrFail($teacherId);
+        // Branch-scoped for the same reason payout() is, one severity down: this discloses
+        // no cash but it still reports another branch's teacher's earnings. No $branchId
+        // reaches here, so the scope is taken from Employee's BelongsToBranch instead of a
+        // literal — see branchTeachers().
+        $teacher = $this->branchTeachers()->with('employee.user')->findOrFail($teacherId);
 
         // Only sessions that actually happened. A `scheduled` row is a booking, not work,
         // and paying against it would pay for lessons that were never held.
