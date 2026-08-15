@@ -339,6 +339,21 @@ index(branch_id, applied_at)
 reads correctly after Tuesday's shipment. The *applied* adjustment recomputes against live
 stock inside the lock.
 
+That recompute needs a primitive the movement service did not originally expose.
+`apply()` takes a **signed delta**, not a target quantity, so a caller cannot say "make this
+shelf equal 30" — and computing the delta from an *unlocked* read is the exact silent
+corruption this design exists to prevent: `apply()`'s own locking read sees the latest
+committed row, so the ledger stays perfectly self-consistent while the resulting quantity
+quietly misses the count.
+
+So `InventoryMovementService` also exposes
+`lockedQuantities(int $branchId, array $itemIds): array`, which takes the locks **in the
+same key order `applyMany()` sorts on** and carries the same must-be-in-a-transaction guard.
+The ordering therefore still lives in exactly one class. The rejected alternatives were a
+no-op zero movement per item purely to read back `quantity_after` (ledger noise describing a
+movement that never happened), and an ordered `lockForUpdate()` written inside
+`InventoryService` — which would re-encode the total lock order in a caller and break §2.4.
+
 ### 3.9 New — `student_deliverables`
 
 ```

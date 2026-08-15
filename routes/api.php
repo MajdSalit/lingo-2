@@ -207,6 +207,14 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::put('/inventory/requests/{id}', [InventoryController::class, 'updateRequest']);
         Route::delete('/inventory/requests/{id}', [InventoryController::class, 'cancelRequest']);
 
+        // Adjustments and reconciliation. Both writes are fenced to the caller's own
+        // branch inside the service; the read lists that branch's open counts.
+        Route::post('/inventory/adjustments', [InventoryController::class, 'adjust']);
+        // Before the bare /inventory/reconciliation out of habit — the two differ by
+        // method, so the order is not load-bearing here, but literal-first is the rule.
+        Route::post('/inventory/reconciliation/apply', [InventoryController::class, 'applyReconciliation']);
+        Route::get('/inventory/reconciliation', [InventoryController::class, 'reconciliation']);
+
         // Shipments. The board is cross-branch like the stock reads; the ladder is
         // fenced by branch inside the service — the source dispatches, the target
         // receives, either may cancel (spec §2.2).

@@ -26,15 +26,15 @@ class AccountantRouteCoverageTest extends TestCase
     private const NOT_YET_DECORATED = ['InventoryServiceInterface', 'ShipmentServiceInterface'];
 
     /**
-     * 41 routes. Phase 1 finished at 32; the inventory phase adds its 13 endpoints one
+     * 44 routes. Phase 1 finished at 32; the inventory phase adds its 13 endpoints one
      * task at a time — Task 3's two stock reads, Task 4's four supply-request routes,
-     * then Task 5's three shipment routes. Task 10 takes this to 45 once the whole
-     * folder has landed.
+     * Task 5's three shipment routes, then Task 6's adjustment and two reconciliation
+     * routes. Task 7's deliverable claim takes this to 45.
      *
      * If this fails, run `php artisan route:list --path=accountant`, and change
      * the number only when the new routes are ones you meant to add.
      */
-    public function test_the_accountant_route_surface_is_forty_one_routes(): void
+    public function test_the_accountant_route_surface_is_forty_four_routes(): void
     {
         $uris = $this->accountantRoutes()
             ->map(fn ($r) => implode('|', $r->methods()).' '.$r->uri())
@@ -42,7 +42,7 @@ class AccountantRouteCoverageTest extends TestCase
             ->values()
             ->all();
 
-        $this->assertCount(41, $uris, "accountant route surface changed:\n".implode("\n", $uris));
+        $this->assertCount(44, $uris, "accountant route surface changed:\n".implode("\n", $uris));
     }
 
     /**

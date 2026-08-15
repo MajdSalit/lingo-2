@@ -4,8 +4,12 @@ namespace App\Http\Controllers\Api\Accountant;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Accountant\ActionSupplyRequestRequest;
+use App\Http\Requests\Accountant\ApplyReconciliationRequest;
+use App\Http\Requests\Accountant\StoreInventoryAdjustmentRequest;
 use App\Http\Requests\Accountant\StoreSupplyRequestRequest;
 use App\Http\Requests\Accountant\UpdateSupplyRequestRequest;
+use App\Http\Resources\Accountant\InventoryAdjustmentResource;
+use App\Http\Resources\Accountant\InventoryDiscrepancyResource;
 use App\Http\Resources\Accountant\InventoryItemStockResource;
 use App\Http\Resources\Accountant\SupplyRequestResource;
 use App\Interfaces\Accountant\InventoryServiceInterface;
@@ -131,6 +135,65 @@ class InventoryController extends Controller
             // an approval also gets `shipment_id`.
             'Supply request actioned successfully.'
         );
+    }
+
+    public function adjust(StoreInventoryAdjustmentRequest $request): JsonResponse
+    {
+        if (! $branchId = $this->branchId($request)) {
+            return $this->noBranchResponse();
+        }
+
+        return response()->json([
+            'status' => true,
+            'message' => 'Stock adjustment recorded successfully.',
+            'data' => new InventoryAdjustmentResource($this->inventoryService->adjust(
+                $request->validated(), $branchId, $request->user()->employee->id
+            )),
+            // 201 like every other Accountant POST that creates a row: an adjustment is a
+            // ledger entry, and the ledger is append-only.
+        ], 201);
+    }
+
+    public function reconciliation(Request $request): JsonResponse
+    {
+        if (! $branchId = $this->branchId($request)) {
+            return $this->noBranchResponse();
+        }
+
+        // The caller's own branch, unlike the two stock reads: this endpoint takes no
+        // branch parameter, and an open count is a job standing in front of the person who
+        // recorded it rather than a figure other branches watch.
+        return response()->json([
+            'status' => true,
+            'message' => 'Stock discrepancies retrieved successfully.',
+            // No pagination sibling: an open count is a shelf somebody is standing at, and
+            // a branch has ten catalogue items, not a page of them.
+            'data' => InventoryDiscrepancyResource::collection(
+                $this->inventoryService->reconciliation($branchId)
+            ),
+        ], 200);
+    }
+
+    public function applyReconciliation(ApplyReconciliationRequest $request): JsonResponse
+    {
+        if (! $branchId = $this->branchId($request)) {
+            return $this->noBranchResponse();
+        }
+
+        $adjusted = $this->inventoryService->applyReconciliation(
+            $request->validated(), $branchId, $request->user()->employee->id
+        );
+
+        return response()->json([
+            'status' => true,
+            // The flag decides the wording only — the default itself lives in the service
+            // (spec §2.7), so a body with no `apply` key reads as the applied path here
+            // for the same reason it takes it there.
+            'message' => $request->boolean('apply', true)
+                ? 'Stock reconciliation applied successfully.'
+                : 'Physical count recorded successfully.',
+            'data' => ['adjusted_items_count' => $adjusted],
+        ], 200);
     }
 
     /** The resource is built by the caller so no model type reaches this controller. */

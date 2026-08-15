@@ -2,6 +2,7 @@
 
 namespace App\Services\Accountant;
 
+use App\Enums\InventoryAdjustmentType;
 use App\Enums\ShipmentStatus;
 use App\Enums\ShipmentTransferType;
 use App\Enums\SupplyRequestStatus;
@@ -10,6 +11,7 @@ use App\Interfaces\Accountant\InventoryServiceInterface;
 use App\Models\Branch;
 use App\Models\InventoryAdjustment;
 use App\Models\InventoryItem;
+use App\Models\InventoryPhysicalCount;
 use App\Models\InventoryStock;
 use App\Models\InventorySupplyRequest;
 use App\Models\Shipment;
@@ -44,6 +46,22 @@ class InventoryService implements InventoryServiceInterface
      * narrower than the code path it covers.
      */
     private const NOT_PENDING_MESSAGE = 'لا يمكن تعديل الطلب بعد اعتماده';
+
+    /**
+     * The only three movement types a request body may name (spec §3.7, and the comment on
+     * the enum). The other five are written by the machinery that owns them: a caller who
+     * could send `shipment_out` would forge a dispatch no shipment ever made, and
+     * `reconciliation` without a count row behind it is a discrepancy with no evidence.
+     */
+    private const CLIENT_ADJUSTMENT_TYPES = [
+        InventoryAdjustmentType::DAMAGE,
+        InventoryAdjustmentType::LOSS,
+        InventoryAdjustmentType::CORRECTION,
+    ];
+
+    public function __construct(
+        private readonly InventoryMovementService $movements,
+    ) {}
 
     /**
      * {@inheritDoc}
@@ -307,7 +325,34 @@ class InventoryService implements InventoryServiceInterface
     #[Override]
     public function adjust(array $data, int $branchId, int $employeeId): InventoryAdjustment
     {
-        throw new RuntimeException('Not implemented until Task 6.');
+        // Spec §2.2: you write off YOUR shelf. Adjusting another branch's stock is
+        // indistinguishable from stealing from it — the units disappear and the ledger
+        // says the loss was theirs.
+        if ((int) ($data['branchId'] ?? 0) !== $branchId) {
+            throw AccountantApiException::forbidden(
+                'Unauthorized. You may only adjust stock at your own branch.'
+            );
+        }
+
+        $item = InventoryItem::resolve($data['itemId'] ?? '');
+        $type = $this->clientAdjustmentType($data['type'] ?? '');
+
+        // One movement, but still an explicit transaction: apply() writes the ledger row
+        // and the running total as two statements and refuses to run without one. Note
+        // that a MISSING wrapper here would pass every test — RefreshDatabase already
+        // holds a transaction, so the guard inside apply() is inert under test.
+        $adjustment = DB::transaction(fn () => $this->movements->apply(
+            (int) $item->id,
+            $branchId,
+            (int) ($data['quantityChange'] ?? 0),
+            $type,
+            $employeeId,
+            ['reason' => $data['reason'] ?? null],
+        ));
+
+        // For the resource's item_code / item_title. withTrashed() so writing off the last
+        // copies of a retired catalogue entry still names what was written off.
+        return $adjustment->load(['item' => fn ($query) => $query->withTrashed()]);
     }
 
     /**
@@ -316,7 +361,15 @@ class InventoryService implements InventoryServiceInterface
     #[Override]
     public function reconciliation(int $branchId): Collection
     {
-        throw new RuntimeException('Not implemented until Task 6.');
+        return InventoryPhysicalCount::query()
+            ->with(['item' => fn ($query) => $query->withTrashed()])
+            ->where('branch_id', $branchId)
+            // The open counts, and only those: a settled one is history, and listing it
+            // would put a discrepancy back in front of the accountant who has already
+            // dealt with it (spec §2.7).
+            ->whereNull('applied_at')
+            ->orderBy('inventory_item_id')
+            ->get();
     }
 
     /**
@@ -325,7 +378,99 @@ class InventoryService implements InventoryServiceInterface
     #[Override]
     public function applyReconciliation(array $data, int $branchId, int $employeeId): int
     {
-        throw new RuntimeException('Not implemented until Task 6.');
+        if ((int) ($data['branchId'] ?? 0) !== $branchId) {
+            throw AccountantApiException::forbidden(
+                'Unauthorized. You may only reconcile stock at your own branch.'
+            );
+        }
+
+        $counted = $this->resolveCountedLines($data['items'] ?? []);
+
+        // Default TRUE (spec §2.7): the contract's body never sends this key and its
+        // success example reports an item that was adjusted, so the default path is
+        // byte-identical to the contract. `false` is the documented superset that records
+        // a count and leaves it open — the only thing that gives GET anything to return.
+        $apply = (bool) ($data['apply'] ?? true);
+
+        // The counts, the movements they justify and the stamp that closes them are one
+        // fact. Written apart, a failure between them leaves either a shelf moved by a
+        // count that was never recorded, or an open count whose adjustment already ran and
+        // which the next call would apply a second time. A missing wrapper would still
+        // pass every test — RefreshDatabase holds a transaction of its own — so this is
+        // written from the call site, not from a red test.
+        return DB::transaction(function () use ($counted, $branchId, $employeeId, $apply) {
+            // ---- CANONICAL LOCK ORDER: stock -> shipment -> treasury ------------------
+            // Stock first, and taken by InventoryMovementService, which owns the order
+            // within it (spec §2.4). These are the same rows applyMany() takes below, so
+            // they are already held by the time it re-reads them. Taken even when nothing
+            // will move: `apply: false` still records a snapshot, and a snapshot worth
+            // keeping is one that was really on the shelf at a single instant.
+            $live = $this->movements->lockedQuantities($branchId, $counted->keys()->all());
+
+            $movements = [];
+            $appliedAt = now();
+
+            foreach ($counted as $itemId => $countedQty) {
+                // A shelf the branch has never stocked reads 0 — and a count of it is
+                // exactly how that row comes into existence.
+                $systemQty = $live[$itemId] ?? 0;
+
+                // Upsert, not insert: an item counted twice before anyone settles it has
+                // one open discrepancy, not two, and the newer count is the true one. The
+                // applied rows are left alone — they are the audit trail.
+                $count = InventoryPhysicalCount::firstOrNew([
+                    'branch_id' => $branchId,
+                    'inventory_item_id' => $itemId,
+                    'applied_at' => null,
+                ]);
+
+                $count->fill([
+                    // Snapshotted (spec §3.8) so the discrepancy still reads as what the
+                    // counter saw after later movements. It is deliberately NOT what the
+                    // adjustment below is computed from.
+                    'system_qty' => $systemQty,
+                    'counted_qty' => $countedQty,
+                    'counted_by' => $employeeId,
+                ]);
+
+                if ($apply) {
+                    $count->applied_at = $appliedAt;
+                    $count->applied_by = $employeeId;
+                }
+
+                $count->save();
+
+                // THE difference: counted against LIVE stock read under the lock a few
+                // lines up, never against $count->system_qty. They are equal on this call
+                // and stop being equal the moment a count is recorded now and settled
+                // later — and the stale one would write a delta that lands the shelf
+                // somewhere nobody counted.
+                $difference = $countedQty - $systemQty;
+
+                if (! $apply || $difference === 0) {
+                    continue;
+                }
+
+                $movements[] = [
+                    'inventory_item_id' => $itemId,
+                    'branch_id' => $branchId,
+                    'delta' => $difference,
+                    'type' => InventoryAdjustmentType::RECONCILIATION,
+                    'context' => ['reason' => 'Physical count #'.$count->id.': counted '
+                        .$countedQty.' against '.$systemQty.' on the system'],
+                ];
+            }
+
+            if ($movements !== []) {
+                // Unsorted on purpose: applyMany() imposes the one total order there is.
+                $this->movements->applyMany($movements, $employeeId);
+            }
+
+            // How many items were really adjusted, which is what the contract's
+            // `adjustedItemsCount` reports — a shelf that already agreed with the count is
+            // not one of them, and with `apply: false` none of them are.
+            return count($movements);
+        });
     }
 
     // ---- Task 7: student deliverables --------------------------------------------------
@@ -373,6 +518,58 @@ class InventoryService implements InventoryServiceInterface
         }
 
         return $supplyRequest;
+    }
+
+    /**
+     * The movement type a request body may name, as an enum.
+     *
+     * Checked here and not only in the FormRequest because the service is also called
+     * directly, and because this is an authorisation rule wearing a validation error's
+     * clothes: the five machine-generated types are refused not for being malformed but
+     * for being somebody else's to write (spec §3.7).
+     */
+    private function clientAdjustmentType(int|string $type): InventoryAdjustmentType
+    {
+        $resolved = InventoryAdjustmentType::tryFrom((string) $type);
+
+        if ($resolved === null || ! in_array($resolved, self::CLIENT_ADJUSTMENT_TYPES, true)) {
+            throw ValidationException::withMessages([
+                'type' => 'A hand-written adjustment may only be damage, loss or correction. '
+                    .'The other movement types are written by the shipment, claim and reconciliation paths that own them.',
+            ]);
+        }
+
+        return $resolved;
+    }
+
+    /**
+     * The body's `items[]` turned into "catalogue item id => what is on the shelf".
+     *
+     * The same item twice in one body is refused rather than merged or last-wins: two
+     * counts of one shelf is a question only the caller can answer, and applying both
+     * would chain their differences and land the quantity at neither figure.
+     *
+     * @param  array<int, array{itemId?: int|string, countedQty?: int}>  $items
+     * @return Collection<int, int>
+     */
+    private function resolveCountedLines(array $items): Collection
+    {
+        $counted = collect();
+
+        foreach ($items as $line) {
+            // One definition, on the model — an id or a catalogue code (spec §2.6).
+            $item = InventoryItem::resolve($line['itemId'] ?? '', 'items');
+
+            if ($counted->has($item->id)) {
+                throw ValidationException::withMessages([
+                    'items' => 'Item "'.$item->code.'" is counted on more than one line. Send it once, with the total on the shelf.',
+                ]);
+            }
+
+            $counted->put((int) $item->id, (int) ($line['countedQty'] ?? 0));
+        }
+
+        return $counted;
     }
 
     /**

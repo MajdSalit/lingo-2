@@ -106,6 +106,54 @@ class InventoryMovementService
     }
 
     /**
+     * The live quantity of each row a batch is about to move, read under lock.
+     *
+     * Reconciliation is the one caller that cannot state its deltas up front: it is handed
+     * a counted quantity and owes the difference against whatever is really on the shelf
+     * *at the moment it settles*, not against the figure the counter wrote down in the
+     * field. Deriving that difference from an unlocked read is the subtle version of the
+     * bug this class exists to prevent — apply() takes its own locking read, which under
+     * REPEATABLE READ sees the latest committed row rather than the caller's snapshot, so
+     * the ledger would stay self-consistent while the resulting quantity quietly missed the
+     * count by whatever moved in between.
+     *
+     * It lives here rather than in the caller because of the total lock order (spec §2.4):
+     * these are the very rows applyMany() is about to take, so taking them anywhere else
+     * would be a second writer with a second order — the inversion the rule exists to
+     * prevent. One statement, ordered by the same key applyMany() sorts on.
+     *
+     * A branch that has never held an item has no row to lock and is simply absent from
+     * the result; the caller reads that as 0 and apply() creates the row at 0.
+     *
+     * @param  array<int, int>  $itemIds
+     * @return array<int, int> inventory_item_id => quantity
+     *
+     * @throws LogicException when called outside a transaction
+     */
+    public function lockedQuantities(int $branchId, array $itemIds): array
+    {
+        if (DB::transactionLevel() === 0) {
+            throw new LogicException(
+                'InventoryMovementService::lockedQuantities() must be called inside a DB::transaction(). '
+                .'A lock taken outside one is released before the movement it was taken for.'
+            );
+        }
+
+        if ($itemIds === []) {
+            return [];
+        }
+
+        return InventoryStock::query()
+            ->where('branch_id', $branchId)
+            ->whereIn('inventory_item_id', $itemIds)
+            ->orderBy('inventory_item_id')
+            ->lockForUpdate()
+            ->pluck('quantity', 'inventory_item_id')
+            ->map(fn ($quantity) => (int) $quantity)
+            ->all();
+    }
+
+    /**
      * Apply a batch of movements in one deterministic lock order.
      *
      * Movements against the same item and branch chain correctly: each apply() re-reads the
