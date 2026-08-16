@@ -79,6 +79,12 @@ class DatabaseSeeder extends Seeder
             CourseBatchSeeder::class,                 // courses.capacity + batches + their sessions
             StaffTaskSeeder::class,                   // Depends on Branches, Employees, role_user
 
+            // Accountant Phase 4 (v4 gap analysis) — the two read surfaces that need
+            // rows. The other three new tables are write paths under test and are left
+            // empty on purpose (spec §8 / ContentDataSeedingTest).
+            RegistrationReceiptSeeder::class,         // Depends on StudentCourse, MainTreasuries
+            PayrollPeriodSeeder::class,               // Depends on Branches, Employees
+
             PayrollSeeder::class,                    // employee_payrolls + teacher_payrolls
             ReservationFineSeeder::class,            // Depends on Sessions
             MonthlyTeacherQuotaSeeder::class,

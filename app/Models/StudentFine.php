@@ -20,12 +20,13 @@ class StudentFine extends Model
 
     protected $fillable = [
         'branch_id', 'student_course_id', 'treasury_log_id',
-        'amount', 'paid_amount', 'reason', 'issued_by',
+        'amount', 'paid_amount', 'reason', 'issued_by', 'paid_at',
     ];
 
     protected $casts = [
         'amount' => 'decimal:2',
         'paid_amount' => 'decimal:2',
+        'paid_at' => 'datetime',
     ];
 
     public function studentCourse(): BelongsTo

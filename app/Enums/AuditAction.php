@@ -23,19 +23,32 @@ enum AuditAction: string
     case RECORD_PAYMENT = 'record_payment';
     case ADJUST_STUDENT = 'adjust_student';
     case WITHDRAW_STUDENT = 'withdraw_student';
+    case PAY_FINE = 'pay_fine';
 
     // AccountantPayrollService
     case PAYOUT_INSTRUCTOR = 'payout_instructor';
     case ACTION_ADVANCE = 'action_advance';
     case SUBMIT_PAYROLL = 'submit_payroll';
+    case APPROVE_PAYROLL = 'approve_payroll';
+    case REJECT_PAYROLL = 'reject_payroll';
+    case PAY_PAYROLL_RECORD = 'pay_payroll_record';
 
     // InventoryService
     case ADJUST_INVENTORY = 'adjust_inventory';
     case APPLY_RECONCILIATION = 'apply_reconciliation';
     case CLAIM_DELIVERABLE = 'claim_deliverable';
+    case DISPENSE_INVENTORY = 'dispense_inventory';
 
     // ShipmentService
     case UPDATE_SHIPMENT_STATUS = 'update_shipment_status';
+    case CONFIRM_SHIPMENT_RECEIPT = 'confirm_shipment_receipt';
+
+    // RegistrationReceiptService
+    case COLLECT_RECEIPT = 'collect_receipt';
+
+    // StaffFeedService
+    case CREATE_TASK = 'create_task';
+    case SEND_NOTIFICATION = 'send_notification';
 
     // UserService
     case CREATE_USER = 'create_user';

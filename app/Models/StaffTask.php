@@ -16,6 +16,7 @@ class StaffTask extends Model
     protected $fillable = [
         'branch_id', 'title', 'description',
         'sender_employee_id', 'assignee_employee_id',
+        'recipient_name', 'recipient_role',
         'due_date', 'priority', 'status', 'completed_at',
     ];
 

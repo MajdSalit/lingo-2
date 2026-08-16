@@ -19,7 +19,7 @@ class StaffNotification extends Model
 
     protected $fillable = [
         'branch_id', 'type', 'title', 'message',
-        'entity_name', 'entity_id', 'read_at',
+        'entity_name', 'entity_id', 'read_at', 'target_role',
     ];
 
     protected $casts = [

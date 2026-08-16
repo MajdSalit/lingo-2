@@ -58,6 +58,18 @@ class AuditActionCoverageTest extends TestCase
         'create_user' => 'app/Services/Admin/EmployeeService.php',
         'create_batch' => 'app/Services/Accountant/CourseBatchService.php',
         'create_backup' => 'app/Services/Accountant/SystemBackupService.php',
+        // Phase 4 (spec §4.3). Declared with the enum in Task 1; emitted by Tasks 2-6.
+        // Listed here from the start so the mirror test below knows where each one is
+        // allowed to appear the moment it does.
+        'dispense_inventory' => 'app/Services/Accountant/InventoryService.php',
+        'pay_fine' => 'app/Services/Accountant/StudentFinanceService.php',
+        'collect_receipt' => 'app/Services/Accountant/RegistrationReceiptService.php',
+        'approve_payroll' => 'app/Services/Accountant/AccountantPayrollService.php',
+        'reject_payroll' => 'app/Services/Accountant/AccountantPayrollService.php',
+        'pay_payroll_record' => 'app/Services/Accountant/AccountantPayrollService.php',
+        'create_task' => 'app/Services/Accountant/StaffFeedService.php',
+        'send_notification' => 'app/Services/Accountant/StaffFeedService.php',
+        'confirm_shipment_receipt' => 'app/Services/Accountant/ShipmentService.php',
     ];
 
     /**
@@ -77,6 +89,33 @@ class AuditActionCoverageTest extends TestCase
      * @var array<string, string>
      */
     private const NOT_WRITTEN_YET = [];
+
+    /**
+     * Actions declared ahead of the code that will write them, and the task that owes it.
+     *
+     * Phase 4 puts the whole enum in place in Task 1 and adds the operations in Tasks
+     * 2-6, so for one phase these nine are real cases with no emitter. `NOT_WRITTEN_YET`
+     * could not carry them: it keys on `file_exists()`, and eight of the nine are owned
+     * by services that already exist and simply have not grown the method yet.
+     *
+     * Built to expire the same way that one does, rather than to be a list somebody has
+     * to remember to prune: the test below asserts each entry is **genuinely still
+     * unemitted**, so the moment a task writes the audit call this file fails and names
+     * the line to delete. An entry that has quietly become wrong cannot survive here.
+     *
+     * @var array<string, string>
+     */
+    private const NOT_EMITTED_YET = [
+        'dispense_inventory' => 'plan Task 2 — InventoryService::dispense()',
+        'pay_fine' => 'plan Task 3 — StudentFinanceService::payFine()',
+        'collect_receipt' => 'plan Task 3 — RegistrationReceiptService::collect()',
+        'approve_payroll' => 'plan Task 4 — AccountantPayrollService::approvePeriod()',
+        'reject_payroll' => 'plan Task 4 — AccountantPayrollService::rejectPeriod()',
+        'pay_payroll_record' => 'plan Task 4 — AccountantPayrollService::payRecord()',
+        'create_task' => 'plan Task 5 — StaffFeedService::createTask()',
+        'send_notification' => 'plan Task 5 — StaffFeedService::createNotification()',
+        'confirm_shipment_receipt' => 'plan Task 5 — ShipmentService::confirmReceipt()',
+    ];
 
     /**
      * The one case in the enum that no code path can emit, and the reason it stays.
@@ -108,6 +147,11 @@ class AuditActionCoverageTest extends TestCase
         foreach (AuditAction::cases() as $case) {
             if (isset(self::UNEMITTABLE[$case->value])) {
                 // Asserted on its own terms below, together with the reason it holds.
+                continue;
+            }
+
+            if (isset(self::NOT_EMITTED_YET[$case->value])) {
+                // Same: asserted below, where the entry is required to still be true.
                 continue;
             }
 
@@ -178,7 +222,48 @@ class AuditActionCoverageTest extends TestCase
     }
 
     /**
-     * The single unemitted action, and the policy that keeps it that way.
+     * Every action still waiting on its code is still waiting, and still has an owner.
+     *
+     * The counterpart to the loop above, for the window in which the enum is ahead of the
+     * services. Two assertions per entry, so the list cannot rot in either direction: the
+     * named owner file is a real path this project uses, and the action really is absent
+     * from it. Write the audit call and this fails on the second assertion, pointing at
+     * the entry to delete — which is what moves the case back under the coverage loop.
+     */
+    public function test_every_action_awaiting_its_code_is_still_awaiting_it(): void
+    {
+        foreach (self::NOT_EMITTED_YET as $action => $owed) {
+            $case = AuditAction::from($action);
+
+            $this->assertNotSame('', $owed, 'an exemption without the work it is waiting on is not an exemption');
+
+            $owner = self::OWNERS[$action] ?? null;
+            $this->assertNotNull($owner,
+                "AuditAction::{$case->name} is listed as not yet emitted but names no future writer. "
+                .'Add it to self::OWNERS with the file that will emit it.');
+
+            $path = base_path($owner);
+
+            if (! file_exists($path)) {
+                // The service itself is still unwritten, which is the strongest form of
+                // "not emitted yet". Nothing further to check.
+                continue;
+            }
+
+            $this->assertDoesNotMatchRegularExpression(
+                '/AuditAction::'.preg_quote($case->name, '/').'\b/',
+                (string) file_get_contents($path),
+                "AuditAction::{$case->name} is now emitted from {$owner} — good, but it is still listed "
+                .'in self::NOT_EMITTED_YET. Delete that entry so the coverage loop starts enforcing it.'
+            );
+        }
+    }
+
+    /**
+     * The single permanently unemitted action, and the policy that keeps it that way.
+     *
+     * Distinct from NOT_EMITTED_YET above: those are waiting on code that is coming, this
+     * one is waiting on nothing because the endpoint it belongs to is a refusal.
      *
      * Two halves, so the exemption cannot outlive its reason: `adjust_transaction` really
      * is written nowhere, AND the endpoint it belongs to is still the flat refusal that

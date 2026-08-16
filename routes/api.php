@@ -40,6 +40,7 @@ use Illuminate\Support\Facades\Route;
 
 // Public Route (No auth required to hit this)
 Route::post('/login', [AuthController::class, 'login']);
+Route::post('/register', [AuthController::class, 'register']);
 
 Route::middleware('auth:sanctum')->group(function () {
 

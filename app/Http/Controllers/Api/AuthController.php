@@ -43,4 +43,8 @@ class AuthController extends Controller
             'message' => 'token destroyed successfully!',
         ], 200);
     }
+
+    public function register(Request $request){
+
+    }
 }

@@ -53,6 +53,13 @@ class ContentDataSeedingTest extends TestCase
             // notifications and backup records are produced by the write paths under
             // test. staff_tasks IS seeded, because no endpoint in this API creates one.
             'audit_logs', 'staff_notifications', 'database_backups',
+            // Phase 4 (spec §3.2, §3.5, §3.6), same reasoning again: a dispense, a
+            // dashboard dismissal and a shipment receipt confirmation are all write
+            // paths under test, and seeding them would let a broken one hide behind
+            // plausible read output. registration_receipts and payroll_periods ARE
+            // seeded — their endpoints have a read side that needs rows.
+            'inventory_operations', 'dashboard_activity_dismissals',
+            'shipment_receipt_confirmations',
         ];
 
         $empty = [];

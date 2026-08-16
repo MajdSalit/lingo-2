@@ -6,6 +6,7 @@ use App\Enums\AuditAction;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
  * One append-only line of the audit trail.
@@ -36,6 +37,15 @@ class AuditLog extends Model
         'metadata' => 'array',
         'created_at' => 'datetime',
     ];
+
+    /**
+     * Who has hidden this line from their own dashboard. Read as a NOT EXISTS by the
+     * activities feed; it never removes the line itself (spec §2.8).
+     */
+    public function dismissals(): HasMany
+    {
+        return $this->hasMany(DashboardActivityDismissal::class);
+    }
 
     /** Null once the actor is hard-deleted; the line itself survives them. */
     public function user(): BelongsTo

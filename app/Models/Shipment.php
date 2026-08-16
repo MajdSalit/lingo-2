@@ -71,6 +71,16 @@ class Shipment extends Model
     }
 
     /**
+     * What the receiving end says arrived. Plural and independent of `status`: a
+     * confirmation does not flip the ladder (spec §2.10), so the two are reconciled
+     * against each other rather than one overwriting the other.
+     */
+    public function receiptConfirmations(): HasMany
+    {
+        return $this->hasMany(ShipmentReceiptConfirmation::class);
+    }
+
+    /**
      * Computed, never stored — a stored total is a third number that can disagree with
      * the two it sums.
      */

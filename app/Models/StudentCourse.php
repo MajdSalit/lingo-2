@@ -57,6 +57,12 @@ class StudentCourse extends Pivot
         return $this->hasMany(StudentFine::class, 'student_course_id');
     }
 
+    /** The collection queue against this enrolment — what was asked for, not what was paid. */
+    public function registrationReceipts()
+    {
+        return $this->hasMany(RegistrationReceipt::class, 'student_course_id');
+    }
+
     public function reservations()
     {
         return $this->hasMany(StudentSessionReservation::class, 'student_course_id');
