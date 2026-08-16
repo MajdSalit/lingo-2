@@ -9,8 +9,10 @@ use Illuminate\Support\Facades\Schema;
  * Every backup attempt, including the ones that failed — a backup system that only
  * records its successes cannot tell you it stopped working.
  *
- * The dump itself is a pure-PHP, data-only file: there is no mysqldump and no sqlite3 in
- * the container, and CI runs SQLite regardless.
+ * The dump itself is a pure-PHP, data-only file, because one technique has to cover both
+ * engines: CI runs SQLite and production runs MySQL, and two shell-out paths would mean
+ * the path CI tests is not the path production runs. (mysqldump and sqlite3 ARE both
+ * present in this image — an earlier draft of this comment said otherwise and was wrong.)
  */
 return new class extends Migration
 {

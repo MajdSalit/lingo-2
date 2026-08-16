@@ -16,8 +16,16 @@ use Illuminate\Support\Facades\Route;
  *
  * Run it from the repo root, through the container — there is no PHP on the host:
  *
- *   docker compose exec -T laravel.test php docs/postman/generate-accountant-collection.php \
+ *   docker compose exec -T laravel.test bash -c \
+ *     'php /var/www/html/docs/postman/generate-accountant-collection.php > /tmp/collection.json'
+ *   docker compose exec -T laravel.test cat /tmp/collection.json \
  *     > docs/postman/6-Accountant.postman_collection.json
+ *
+ * Two steps on purpose. Redirecting straight into the collection —
+ * `docker compose exec … php … > docs/postman/6-Accountant.postman_collection.json` —
+ * TRUNCATES THE FILE ON THE HOST BEFORE the container opens it, and this script's first
+ * act is to read it: the run dies on `json_decode('')` and the collection is gone. Ask
+ * git for it back if that has already happened.
  *
  * The absolute /var/www/html paths below are the container's mount of this repo. It is
  * idempotent: a second run over its own output changes nothing, so it is safe to re-run
@@ -166,10 +174,28 @@ const SAMPLES = [
     'reason' => 'Damaged in storage',
     'rejectionReason' => 'Out of stock at the warehouse',
     'per_page' => 15,
+    // Phase 3. `courseId` takes the id or the course NAME — this table has no code
+    // column — and the name is the half worth showing in a collection.
+    'courseId' => 'English B1',
+    'instructorName' => 'Lina Khoury',
+    'totalSessions' => 12,
+    'maxCapacity' => 20,
+    // Keyed by FormRequest, because two unrelated endpoints call their field `status`
+    // and a shipment's `in_transit` is a 422 on a staff task. A scoped key wins over the
+    // bare one; the bare one stays because the shipment ladder's first legal destination
+    // is a deliberate choice and not the first enum case.
+    'UpdateStaffTaskStatusRequest.status' => 'in_progress',
+    'IndexStaffTasksRequest.status' => 'pending',
 ];
 
-$sampleFor = function (string $field, array $rules) {
+$sampleFor = function (string $field, array $rules, ?string $requestClass = null) {
     $leaf = str_contains($field, '.') ? substr($field, strrpos($field, '.') + 1) : $field;
+
+    $scoped = $requestClass ? class_basename($requestClass).'.'.$leaf : null;
+
+    if ($scoped && array_key_exists($scoped, SAMPLES)) {
+        return SAMPLES[$scoped];
+    }
 
     if (array_key_exists($leaf, SAMPLES)) {
         return SAMPLES[$leaf];
@@ -304,7 +330,7 @@ foreach ($routes as $route) {
 
     if (! $hasBody) {
         foreach ($rules as $field => $set) {
-            $query[] = ['key' => $field, 'value' => (string) $sampleFor($field, $set)];
+            $query[] = ['key' => $field, 'value' => (string) $sampleFor($field, $set, $requestClass)];
         }
 
         if (isset($rules['per_page'])) {
@@ -323,14 +349,26 @@ foreach ($routes as $route) {
         foreach ($rules as $field => $set) {
             if (! str_contains($field, '.')) {
                 if (! in_array('array', $set, true)) {
-                    $body[$field] = $sampleFor($field, $set);
+                    $body[$field] = $sampleFor($field, $set, $requestClass);
                 }
 
                 continue;
             }
 
-            [$parent, $child] = explode('.*.', $field, 2);
-            $body[$parent][0][$child] = $sampleFor($field, $set);
+            // `items.*.itemId` is a list of objects, so one element carrying that key.
+            if (str_contains($field, '.*.')) {
+                [$parent, $child] = explode('.*.', $field, 2);
+                $body[$parent][0][$child] = $sampleFor($field, $set, $requestClass);
+
+                continue;
+            }
+
+            // `scheduleDays.*` is a list of SCALARS — a shape Phase 2 had none of, and
+            // explode('.*.') on it returns one element, which is how this fell over the
+            // first time Phase 3's routes were generated.
+            if (str_ends_with($field, '.*')) {
+                $body[substr($field, 0, -2)] = [$sampleFor($field, $set, $requestClass)];
+            }
         }
     }
 
@@ -367,7 +405,9 @@ foreach ($routes as $route) {
     if ($hasBody) {
         $item['request']['body'] = [
             'mode' => 'raw',
-            'raw' => json_encode($body, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+            // (object) so a request whose FormRequest takes nothing sends `{}` and not
+            // `[]` — json_encode turns an empty PHP array into the wrong one.
+            'raw' => json_encode($body ?: (object) [], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
             'options' => ['raw' => ['language' => 'json']],
         ];
     }
@@ -405,6 +445,18 @@ $newFolders = [
     'Student Deliverables' => [
         'description' => 'Handing a student a certificate, a workbook or a textbook on loan. Blocked by arrears.',
         'patterns' => ['#^accountant/students/\{id\}/deliverables#'],
+    ],
+    'Courses & Batches' => [
+        'description' => 'Course occupancy for the caller\'s branch, and the cohort generator behind it: one POST writes the batch, its timetable, and a lesson plan per session.',
+        'patterns' => ['#^accountant/courses#'],
+    ],
+    'Staff Feed — Notifications & Tasks' => [
+        'description' => 'What the accountant is being told and what they have been asked to do. Notifications are written by the events they describe; tasks arrive from another role\'s API and are only read and acknowledged here.',
+        'patterns' => ['#^accountant/notifications#', '#^accountant/tasks#'],
+    ],
+    'System — Audit Trail & Backups' => [
+        'description' => 'Who did what, from where — and the data-only database dumps. The audit trail is append-only and branch-scoped; the backup list is institute-wide.',
+        'patterns' => ['#^accountant/system/audit-logs#', '#^accountant/system/backups#'],
     ],
 ];
 
@@ -510,14 +562,55 @@ every generated body and query string comes from the endpoint's FormRequest rule
     client. `quantityChange` is signed and may not be 0.
 TXT;
 
-$description = str_replace(
-    'Accountant role — 32 endpoints',
-    'Accountant role — 45 endpoints',
+$phase3Notes = <<<'TXT'
+
+PHASE 3 — COURSES, AUDIT, STAFF FEED, BACKUPS (9 more endpoints, 54 in total)
+-----------------------------------------------------------------------------
+This closes the collection: 54 routes, and there will be no more.
+
+18. OCCUPANCY IS BRANCH-SCOPED, and a course nobody has sized is EXCLUDED from the
+    average rather than counted as 0% — `capacity` is nullable for exactly that reason,
+    and a capacity of 0 is excluded on the same grounds. "Enrolled" means live enrolment:
+    `withdrawn_at IS NULL`.
+19. `POST /accountant/courses/batches` GENERATES THE TIMETABLE — that is the endpoint's
+    work, not a side effect. `courseId` accepts the integer id or the course NAME (this
+    table has no code column). `scheduleDays` are the contract's SUN|MON|TUE|WED|THU|FRI|SAT
+    codes. Holidays — the branch's own and the institute-wide ones — are skipped, so the
+    batch's `start_date` is the FIRST GENERATED SESSION and not necessarily the date sent.
+    A schedule that cannot be placed is refused with 422; it is never truncated. Each
+    session also gets its `lesson_plans` row, so student reservations keep working.
+20. THE CONTRACT PDF IS STILL A STUB, exactly like `POST /accountant/reports/export`:
+    barryvdh/laravel-dompdf is not in composer.json. The payload is shaped and the link
+    expires in three hours; nothing renders it yet.
+21. THERE IS NO `POST /accountant/tasks` AND NO `POST /accountant/notifications`. Tasks
+    originate in another role's API; notifications are written by the events they describe
+    — a shelf CROSSING its minimum, and a deliverable refused for arrears — after the
+    transaction that caused them. The contract's WebSocket channel is documented as
+    "Visual only" and is not implemented: no broadcaster is configured.
+22. THE AUDIT TRAIL IS APPEND-ONLY and branch-scoped. `GET /accountant/system/audit-logs`
+    filters on `userId` and `action`, newest first; there is no write, edit or delete
+    route for it, and the table has no `updated_at`.
+23. BACKUPS ARE DATA-ONLY. The dump is pure PHP — one implementation for both engines —
+    and contains INSERTs, no schema, no triggers and no views, so restoring means
+    `migrate:fresh` and then importing. It runs synchronously inside the request. The POST
+    answers 201; a FAILURE answers 500 and still leaves a row, because a backup system
+    that records only its successes cannot tell you it stopped working. The file lands on
+    the `local` disk, which is not web-reachable — there is no download route and no
+    `GET /accountant/system/backups/{id}`.
+TXT;
+
+$description = preg_replace(
+    '/Accountant role — \d+ endpoints/',
+    'Accountant role — 54 endpoints',
     trim($existing['info']['description'])
 );
 
 if (! str_contains($description, 'PHASE 2 — INVENTORY & SHIPPING')) {
     $description .= "\n\n".$phase2Notes;
+}
+
+if (! str_contains($description, 'PHASE 3 — COURSES, AUDIT')) {
+    $description .= "\n\n".$phase3Notes;
 }
 
 $collection['info']['description'] = $description;
@@ -537,4 +630,17 @@ foreach (array_keys($generated) as $key) {
     fwrite($err, "GENERATED: {$key}\n");
 }
 
-echo json_encode($collection, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)."\n";
+$json = json_encode($collection, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+
+// JSON_PRETTY_PRINT indents with four spaces; the checked-in collection uses two, which
+// is what Postman itself exports. Re-indenting here is what makes the file byte-for-byte
+// what this script prints — without it every regeneration reflows all 3,800 lines and
+// buries the real change. Safe on a leading-whitespace anchor: JSON escapes newlines
+// inside strings, so no value can start a line.
+$json = preg_replace_callback(
+    '/^(?: {4})+/m',
+    fn ($m) => str_repeat(' ', strlen($m[0]) / 2),
+    $json
+);
+
+echo $json."\n";

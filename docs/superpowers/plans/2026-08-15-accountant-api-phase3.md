@@ -27,8 +27,9 @@ Carried from Phases 1 and 2. Each one is a bug this project actually shipped.
    interface fails to resolve at runtime.
 9. **Octane statefulness**: never cache `request()`-derived values (notably
    `request()->ip()`) on a service instance — read them at call time.
-10. **Baseline is `10 failed, 524 passed` (MySQL) and `10 failed, 2 skipped, 521 passed`
-    (SQLite).** Those 10 are pre-existing. Diff failure *names*, never counts.
+10. **The 10 failing tests are pre-existing** and predate all three phases. Diff failure
+    *names*, never counts — the pass count moves with every task, so only the names are
+    evidence. The live baseline is in the SDD ledger, not here; this line went stale twice.
 
 ---
 
@@ -239,7 +240,16 @@ work starts. Must pass on **both** drivers — that is the point of the pure-PHP
 2. Extend `AccountantRouteCoverageTest`: `PHASE_3_ROUTES` (9), total **54**, and
    `NOT_YET_DECORATED` back to empty once Tasks 2/4/5 have bound their decorators.
 3. Regenerate the Postman collection with the checked-in generator:
-   `docker compose exec -T laravel.test php docs/postman/generate-accountant-collection.php > docs/postman/6-Accountant.postman_collection.json`
+   ```
+   docker compose exec -T laravel.test bash -c \
+     'php /var/www/html/docs/postman/generate-accountant-collection.php > /tmp/collection.json'
+   docker compose exec -T laravel.test cat /tmp/collection.json \
+     > docs/postman/6-Accountant.postman_collection.json
+   ```
+   **Two steps on purpose.** An earlier draft of this line redirected straight into the
+   collection file, which TRUNCATES IT ON THE HOST before the container opens it — and the
+   script's first act is to read it, so the run dies on `json_decode('')` and the collection
+   is gone. It happened during Task 8 and was restored from git.
    It is idempotent and carries existing requests through byte-identically. Verify the count
    and paste it.
 4. Append a **Phase 3** section to `docs/superpowers/specs/2026-08-15-accountant-api-open-items.md`,

@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "6a1c9f2e-4b7d-4c88-9f31-0d5e2a6b7c40",
     "name": "6-Accountant (Lingo backend)",
-    "description": "Accountant role — 45 endpoints, generated from the Laravel implementation and\nverified against `php artisan route:list --path=accountant`.\n\nSet {{baseUrl}} (default http://localhost/api) and run **Authentication → Login** first; its\ntest script stores {{token}}, which every other request sends as a Bearer token. Send\n`Accept: application/json` or Laravel answers with HTML error pages.\n\nDEVIATIONS FROM THE FRONTEND CDC — read these before wiring up screens\n---------------------------------------------------------------------\n1. ENVELOPE. Every response is {status, message, data}. There is no flat `success` key\n   anywhere. `status` is a boolean. List endpoints add `pagination` as a ROOT-LEVEL\n   sibling of `data` — {total_items, page_size, current_page, total_pages} — not nested\n   inside it.\n2. IDS ARE INTEGERS. `\"id\": 41`, never `\"STU-8801\"`. The human-readable code is a separate\n   field, `student_code`, and it is never accepted as a path parameter.\n3. THE OLD SYRIAN POUND IS GONE. It was cancelled before a line of this API was written,\n   so no field names it: no old-pound amount, no old-pound rate, no old-pound total, and\n   no endpoint accepts one. Every amount is `*_syp_new` (or `*_usd`), and a single\n   exchange rate governs the one remaining pair, USD to the new pound. The CDC's\n   old-currency fields have no counterpart here — drop them, do not map them to zero.\n4. CERTIFICATE STATUS IS `received`, NOT `delivered`. Sending `delivered` is a 422.\n5. ATTENDANCE IS `attended`, NOT `present`. The refusal states are `blocked_unpaid` and\n   `blocked_blacklisted`.\n6. POST /accountant/students REQUIRES AN EMAIL. users.email is NOT NULL and UNIQUE, so the\n   registration form must collect one. The CDC does not — an owner decision, not an\n   oversight.\n7. A SPLIT PAYMENT RETURNS SEVERAL VOUCHERS. One tender that settles a fine AND the course\n   fee writes one voucher per treasury category. The payment response describes ONE of\n   them and names the rest in `related_voucher_ids`. The receipt carries a `tender` block\n   whose `total_amount_syp_new` is the WHOLE amount handed over, alongside the voucher's\n   own smaller `total_amount_syp_new`. Print or sum the tender — never the single voucher —\n   when showing the student what they paid.\n8. A SUCCESSFUL INSTRUCTOR PAYOUT DOES NOT ALWAYS FLIP THE PAYROLL SHEET. Only an\n   `approved` payroll row moves to `paid`. A payout against a draft or pending_approval\n   month still records the treasury voucher and still answers 201; the sheet stays put.\n\nOTHER THINGS WORTH KNOWING\n--------------------------\n- Branch scoping is implicit. Every read is confined to the branch of the logged-in\n  employee, with ONE exception: GET /accountant/reports/branches/comparison, which is\n  cross-branch by design. An account with no employee/branch link gets 403\n  \"Unauthorized. Your account is not linked to a branch.\" from every endpoint here.\n- PUT /accountant/treasury/transactions/{id} ALWAYS answers 403. It exists so the refusal\n  is explicit; corrections go through the reverse endpoint.\n- Stubbed values, shaped correctly but not yet backed by anything: `receipt_url`,\n  `hourly_rate_syp_new` on the timesheet, and the export `download_url`.\n- Path {id} meanings differ by endpoint and are documented per request. Notably:\n  payments/adjustments/withdraw take a STUDENT id, receipts take a TREASURY VOUCHER id,\n  payout and timesheet take a TEACHER id.\n\n\nPHASE 2 — INVENTORY & SHIPPING (13 more endpoints, 45 in total)\n---------------------------------------------------------------\nThis collection is GENERATED from the implementation: the request list comes from the\nLaravel route table (the same one `php artisan route:list --path=accountant` prints) and\nevery generated body and query string comes from the endpoint's FormRequest rules. Phase\n1's 32 requests are carried through unchanged — they hold verified example responses.\n\n9.  ITEM IDS ARE INTEGERS *OR* CATALOGUE CODES. Every `itemId` in this folder accepts the\n    integer id or the human code ('MN-BK-101'). Nothing else resolves: an unknown code is\n    a 422 naming the field it arrived under.\n10. RESPONSE KEYS ARE snake_case, as in Phase 1 — `new_stock_level`, `remaining_stock`,\n    `adjusted_items_count`, `low_stock_alerts` — where the CDC writes camelCase.\n11. THE TWO STOCK READS RETURN A WHOLE SHELF. `data` is {stats, items} with NO pagination\n    sibling: the stats describe the full set, so a page of them would be a lie. Main's\n    `low_stock_alerts` deliberately counts empty shelves too; the branch read reports\n    `low_stock_count` and `out_of_stock_count` separately.\n12. BRANCH RULES ARE 403s FROM THE SERVICE, NOT VALIDATION ERRORS. A supply request is\n    raised BY its target branch and actioned BY its source branch; an adjustment, a\n    reconciliation and a claim must carry the caller's own `branchId`. A request that is\n    no longer `pending` answers 409 (لا يمكن تعديل الطلب بعد اعتماده). Refusal order is\n    404 → 403 → 409, so a third branch learns only that the id exists.\n13. THE SHIPMENT LADDER IS ONE-WAY: pending → in_transit → delivered, with cancelled\n    reachable from the first two. Delivered and cancelled are terminal, and a SKIPPED rung\n    is refused as firmly as a backwards one — both answer 400\n    (لا يمكن التراجع إلى حالة شحن سابقة). Dispatch moves stock off the source, delivery\n    puts it on the target, and each writes rows in the append-only adjustments ledger.\n14. A DISPATCH WITH `shippingFeeUSD` > 0 BOOKS ONE TREASURY EXPENSE at the SOURCE branch,\n    category `shipping`, and stores its id on the shipment. It needs a current exchange\n    rate, like every other treasury write. Cancelling afterwards returns the stock but\n    does NOT reverse that expense.\n15. `POST /accountant/inventory/reconciliation/apply` APPLIES BY DEFAULT. Omit `apply` and\n    the count is recorded AND settled; send `false` to record it for\n    `GET /accountant/inventory/reconciliation` to list. The settling movement is computed\n    against live stock, not against the counted snapshot.\n16. A CLAIM IS BLOCKED BY ANY ARREARS — fees or fines — with 403\n    (الطالب محظور بسبب متأخرات مالية). It also needs an active enrolment at the caller's\n    branch, which is what scopes the endpoint to your own students; without one it is 422.\n    Returnable items get a `due_back_at` (30 days by default — an invented figure, pending\n    an owner ruling); a `dueBackAt` sent for a non-returnable item is ignored, not refused.\n17. `POST /accountant/inventory/adjustments` ACCEPTS ONLY damage|loss|correction. The\n    machine-generated types (shipment_out, shipment_in, student_claim, student_return,\n    reconciliation) are written by the machinery that owns them and are a 422 from a\n    client. `quantityChange` is signed and may not be 0.",
+    "description": "Accountant role — 54 endpoints, generated from the Laravel implementation and\nverified against `php artisan route:list --path=accountant`.\n\nSet {{baseUrl}} (default http://localhost/api) and run **Authentication → Login** first; its\ntest script stores {{token}}, which every other request sends as a Bearer token. Send\n`Accept: application/json` or Laravel answers with HTML error pages.\n\nDEVIATIONS FROM THE FRONTEND CDC — read these before wiring up screens\n---------------------------------------------------------------------\n1. ENVELOPE. Every response is {status, message, data}. There is no flat `success` key\n   anywhere. `status` is a boolean. List endpoints add `pagination` as a ROOT-LEVEL\n   sibling of `data` — {total_items, page_size, current_page, total_pages} — not nested\n   inside it.\n2. IDS ARE INTEGERS. `\"id\": 41`, never `\"STU-8801\"`. The human-readable code is a separate\n   field, `student_code`, and it is never accepted as a path parameter.\n3. THE OLD SYRIAN POUND IS GONE. It was cancelled before a line of this API was written,\n   so no field names it: no old-pound amount, no old-pound rate, no old-pound total, and\n   no endpoint accepts one. Every amount is `*_syp_new` (or `*_usd`), and a single\n   exchange rate governs the one remaining pair, USD to the new pound. The CDC's\n   old-currency fields have no counterpart here — drop them, do not map them to zero.\n4. CERTIFICATE STATUS IS `received`, NOT `delivered`. Sending `delivered` is a 422.\n5. ATTENDANCE IS `attended`, NOT `present`. The refusal states are `blocked_unpaid` and\n   `blocked_blacklisted`.\n6. POST /accountant/students REQUIRES AN EMAIL. users.email is NOT NULL and UNIQUE, so the\n   registration form must collect one. The CDC does not — an owner decision, not an\n   oversight.\n7. A SPLIT PAYMENT RETURNS SEVERAL VOUCHERS. One tender that settles a fine AND the course\n   fee writes one voucher per treasury category. The payment response describes ONE of\n   them and names the rest in `related_voucher_ids`. The receipt carries a `tender` block\n   whose `total_amount_syp_new` is the WHOLE amount handed over, alongside the voucher's\n   own smaller `total_amount_syp_new`. Print or sum the tender — never the single voucher —\n   when showing the student what they paid.\n8. A SUCCESSFUL INSTRUCTOR PAYOUT DOES NOT ALWAYS FLIP THE PAYROLL SHEET. Only an\n   `approved` payroll row moves to `paid`. A payout against a draft or pending_approval\n   month still records the treasury voucher and still answers 201; the sheet stays put.\n\nOTHER THINGS WORTH KNOWING\n--------------------------\n- Branch scoping is implicit. Every read is confined to the branch of the logged-in\n  employee, with ONE exception: GET /accountant/reports/branches/comparison, which is\n  cross-branch by design. An account with no employee/branch link gets 403\n  \"Unauthorized. Your account is not linked to a branch.\" from every endpoint here.\n- PUT /accountant/treasury/transactions/{id} ALWAYS answers 403. It exists so the refusal\n  is explicit; corrections go through the reverse endpoint.\n- Stubbed values, shaped correctly but not yet backed by anything: `receipt_url`,\n  `hourly_rate_syp_new` on the timesheet, and the export `download_url`.\n- Path {id} meanings differ by endpoint and are documented per request. Notably:\n  payments/adjustments/withdraw take a STUDENT id, receipts take a TREASURY VOUCHER id,\n  payout and timesheet take a TEACHER id.\n\n\nPHASE 2 — INVENTORY & SHIPPING (13 more endpoints, 45 in total)\n---------------------------------------------------------------\nThis collection is GENERATED from the implementation: the request list comes from the\nLaravel route table (the same one `php artisan route:list --path=accountant` prints) and\nevery generated body and query string comes from the endpoint's FormRequest rules. Phase\n1's 32 requests are carried through unchanged — they hold verified example responses.\n\n9.  ITEM IDS ARE INTEGERS *OR* CATALOGUE CODES. Every `itemId` in this folder accepts the\n    integer id or the human code ('MN-BK-101'). Nothing else resolves: an unknown code is\n    a 422 naming the field it arrived under.\n10. RESPONSE KEYS ARE snake_case, as in Phase 1 — `new_stock_level`, `remaining_stock`,\n    `adjusted_items_count`, `low_stock_alerts` — where the CDC writes camelCase.\n11. THE TWO STOCK READS RETURN A WHOLE SHELF. `data` is {stats, items} with NO pagination\n    sibling: the stats describe the full set, so a page of them would be a lie. Main's\n    `low_stock_alerts` deliberately counts empty shelves too; the branch read reports\n    `low_stock_count` and `out_of_stock_count` separately.\n12. BRANCH RULES ARE 403s FROM THE SERVICE, NOT VALIDATION ERRORS. A supply request is\n    raised BY its target branch and actioned BY its source branch; an adjustment, a\n    reconciliation and a claim must carry the caller's own `branchId`. A request that is\n    no longer `pending` answers 409 (لا يمكن تعديل الطلب بعد اعتماده). Refusal order is\n    404 → 403 → 409, so a third branch learns only that the id exists.\n13. THE SHIPMENT LADDER IS ONE-WAY: pending → in_transit → delivered, with cancelled\n    reachable from the first two. Delivered and cancelled are terminal, and a SKIPPED rung\n    is refused as firmly as a backwards one — both answer 400\n    (لا يمكن التراجع إلى حالة شحن سابقة). Dispatch moves stock off the source, delivery\n    puts it on the target, and each writes rows in the append-only adjustments ledger.\n14. A DISPATCH WITH `shippingFeeUSD` > 0 BOOKS ONE TREASURY EXPENSE at the SOURCE branch,\n    category `shipping`, and stores its id on the shipment. It needs a current exchange\n    rate, like every other treasury write. Cancelling afterwards returns the stock but\n    does NOT reverse that expense.\n15. `POST /accountant/inventory/reconciliation/apply` APPLIES BY DEFAULT. Omit `apply` and\n    the count is recorded AND settled; send `false` to record it for\n    `GET /accountant/inventory/reconciliation` to list. The settling movement is computed\n    against live stock, not against the counted snapshot.\n16. A CLAIM IS BLOCKED BY ANY ARREARS — fees or fines — with 403\n    (الطالب محظور بسبب متأخرات مالية). It also needs an active enrolment at the caller's\n    branch, which is what scopes the endpoint to your own students; without one it is 422.\n    Returnable items get a `due_back_at` (30 days by default — an invented figure, pending\n    an owner ruling); a `dueBackAt` sent for a non-returnable item is ignored, not refused.\n17. `POST /accountant/inventory/adjustments` ACCEPTS ONLY damage|loss|correction. The\n    machine-generated types (shipment_out, shipment_in, student_claim, student_return,\n    reconciliation) are written by the machinery that owns them and are a 422 from a\n    client. `quantityChange` is signed and may not be 0.\n\n\nPHASE 3 — COURSES, AUDIT, STAFF FEED, BACKUPS (9 more endpoints, 54 in total)\n-----------------------------------------------------------------------------\nThis closes the collection: 54 routes, and there will be no more.\n\n18. OCCUPANCY IS BRANCH-SCOPED, and a course nobody has sized is EXCLUDED from the\n    average rather than counted as 0% — `capacity` is nullable for exactly that reason,\n    and a capacity of 0 is excluded on the same grounds. \"Enrolled\" means live enrolment:\n    `withdrawn_at IS NULL`.\n19. `POST /accountant/courses/batches` GENERATES THE TIMETABLE — that is the endpoint's\n    work, not a side effect. `courseId` accepts the integer id or the course NAME (this\n    table has no code column). `scheduleDays` are the contract's SUN|MON|TUE|WED|THU|FRI|SAT\n    codes. Holidays — the branch's own and the institute-wide ones — are skipped, so the\n    batch's `start_date` is the FIRST GENERATED SESSION and not necessarily the date sent.\n    A schedule that cannot be placed is refused with 422; it is never truncated. Each\n    session also gets its `lesson_plans` row, so student reservations keep working.\n20. THE CONTRACT PDF IS STILL A STUB, exactly like `POST /accountant/reports/export`:\n    barryvdh/laravel-dompdf is not in composer.json. The payload is shaped and the link\n    expires in three hours; nothing renders it yet.\n21. THERE IS NO `POST /accountant/tasks` AND NO `POST /accountant/notifications`. Tasks\n    originate in another role's API; notifications are written by the events they describe\n    — a shelf CROSSING its minimum, and a deliverable refused for arrears — after the\n    transaction that caused them. The contract's WebSocket channel is documented as\n    \"Visual only\" and is not implemented: no broadcaster is configured.\n22. THE AUDIT TRAIL IS APPEND-ONLY and branch-scoped. `GET /accountant/system/audit-logs`\n    filters on `userId` and `action`, newest first; there is no write, edit or delete\n    route for it, and the table has no `updated_at`.\n23. BACKUPS ARE DATA-ONLY. The dump is pure PHP — one implementation for both engines —\n    and contains INSERTs, no schema, no triggers and no views, so restoring means\n    `migrate:fresh` and then importing. It runs synchronously inside the request. The POST\n    answers 201; a FAILURE answers 500 and still leaves a row, because a backup system\n    that records only its successes cannot tell you it stopped working. The file lands on\n    the `local` disk, which is not web-reachable — there is no download route and no\n    `GET /accountant/system/backups/{id}`.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -3454,6 +3454,331 @@
               }
             },
             "description": "GENERATED from the route table and App\\Http\\Requests\\Accountant\\ClaimDeliverableRequest.\n\nHandler: App\\Http\\Controllers\\Api\\Accountant\\InventoryController@claimDeliverable\nSuccess: 201\n\nPath parameters:\n  {id} — example value 41\n\nBody (validation rules):\n  itemId                required, alpha_dash\n  branchId              required, integer, exists:branches,id\n  quantity              sometimes, integer, min:1\n  dueBackAt             sometimes, nullable, date, after_or_equal:today\n"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Courses & Batches",
+      "description": "Course occupancy for the caller's branch, and the cohort generator behind it: one POST writes the batch, its timetable, and a lesson plan per session.",
+      "item": [
+        {
+          "name": "Index — GET /accountant/courses",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/courses",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "courses"
+              ]
+            },
+            "description": "GENERATED from the route table.\n\nHandler: App\\Http\\Controllers\\Api\\Accountant\\CourseController@index\nSuccess: 200\n"
+          },
+          "response": []
+        },
+        {
+          "name": "Store batch — POST /accountant/courses/batches",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/courses/batches",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "courses",
+                "batches"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"courseId\": \"English B1\",\n    \"branchId\": 2,\n    \"instructorId\": 1,\n    \"instructorName\": \"Lina Khoury\",\n    \"startDate\": \"2026-09-15\",\n    \"scheduleDays\": [\n        \"SUN\"\n    ],\n    \"totalSessions\": 12,\n    \"maxCapacity\": 20\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "GENERATED from the route table and App\\Http\\Requests\\Accountant\\StoreCourseBatchRequest.\n\nHandler: App\\Http\\Controllers\\Api\\Accountant\\CourseController@storeBatch\nSuccess: 201\n\nBody (validation rules):\n  courseId              required, string, max:255\n  branchId              nullable, integer, exists:branches,id\n  instructorId          nullable, integer, exists:teachers,id\n  instructorName        nullable, string, max:255\n  startDate             required, date\n  scheduleDays          required, array, min:1\n  scheduleDays.*        required, string, distinct, in:\"SUN\",\"MON\",\"TUE\",\"WED\",\"THU\",\"FRI\",\"SAT\"\n  totalSessions         required, integer, min:1, max:365\n  maxCapacity           required, integer, min:1, max:65535\n"
+          },
+          "response": []
+        },
+        {
+          "name": "Contract pdf — GET /accountant/courses/{id}/contract-pdf",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/courses/1/contract-pdf",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "courses",
+                "1",
+                "contract-pdf"
+              ]
+            },
+            "description": "GENERATED from the route table.\n\nHandler: App\\Http\\Controllers\\Api\\Accountant\\CourseController@contractPdf\nSuccess: 200\n\nPath parameters:\n  {id} — example value 1\n"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Staff Feed — Notifications & Tasks",
+      "description": "What the accountant is being told and what they have been asked to do. Notifications are written by the events they describe; tasks arrive from another role's API and are only read and acknowledged here.",
+      "item": [
+        {
+          "name": "Notifications — GET /accountant/notifications",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/notifications",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "notifications"
+              ]
+            },
+            "description": "GENERATED from the route table.\n\nHandler: App\\Http\\Controllers\\Api\\Accountant\\StaffFeedController@notifications\n"
+          },
+          "response": []
+        },
+        {
+          "name": "Tasks — GET /accountant/tasks",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/tasks?status=pending&per_page=15&page=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "tasks"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "pending"
+                },
+                {
+                  "key": "per_page",
+                  "value": "15"
+                },
+                {
+                  "key": "page",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "GENERATED from the route table and App\\Http\\Requests\\Accountant\\IndexStaffTasksRequest.\n\nHandler: App\\Http\\Controllers\\Api\\Accountant\\StaffFeedController@tasks\n\nQuery (validation rules):\n  status                nullable, in:\"pending\",\"in_progress\",\"completed\"\n  per_page              nullable, integer, min:1, max:100\n"
+          },
+          "response": []
+        },
+        {
+          "name": "Update task status — PUT /accountant/tasks/{id}/status",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/tasks/1/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "tasks",
+                "1",
+                "status"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"status\": \"in_progress\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "GENERATED from the route table and App\\Http\\Requests\\Accountant\\UpdateStaffTaskStatusRequest.\n\nHandler: App\\Http\\Controllers\\Api\\Accountant\\StaffFeedController@updateTaskStatus\nSuccess: 200\n\nPath parameters:\n  {id} — example value 1\n\nBody (validation rules):\n  status                required, in:\"pending\",\"in_progress\",\"completed\"\n"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "System — Audit Trail & Backups",
+      "description": "Who did what, from where — and the data-only database dumps. The audit trail is append-only and branch-scoped; the backup list is institute-wide.",
+      "item": [
+        {
+          "name": "Audit logs — GET /accountant/system/audit-logs",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/system/audit-logs?userId=1&action=record_transaction&per_page=15&page=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "system",
+                "audit-logs"
+              ],
+              "query": [
+                {
+                  "key": "userId",
+                  "value": "1"
+                },
+                {
+                  "key": "action",
+                  "value": "record_transaction"
+                },
+                {
+                  "key": "per_page",
+                  "value": "15"
+                },
+                {
+                  "key": "page",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "GENERATED from the route table and App\\Http\\Requests\\Accountant\\IndexAuditLogsRequest.\n\nHandler: App\\Http\\Controllers\\Api\\Accountant\\SystemController@auditLogs\nSuccess: 200\n\nQuery (validation rules):\n  userId                nullable, integer, exists:users,id\n  action                nullable, in:\"record_transaction\",\"reverse_transaction\",\"adjust_transaction\",\"close_treasury\",\"record_payment\",\"adjust_student\",\"withdraw_student\",\"payout_instructor\",\"action_advance\",\"submit_payroll\",\"adjust_inventory\",\"apply_reconciliation\",\"claim_deliverable\",\"update_shipment_status\",\"create_user\",\"create_batch\",\"create_backup\"\n  per_page              nullable, integer, min:1, max:100\n"
+          },
+          "response": []
+        },
+        {
+          "name": "Backups — GET /accountant/system/backups",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/system/backups",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "system",
+                "backups"
+              ]
+            },
+            "description": "GENERATED from the route table.\n\nHandler: App\\Http\\Controllers\\Api\\Accountant\\SystemController@backups\nSuccess: 200\n"
+          },
+          "response": []
+        },
+        {
+          "name": "Create backup — POST /accountant/system/backups",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accountant/system/backups",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accountant",
+                "system",
+                "backups"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "GENERATED from the route table.\n\nHandler: App\\Http\\Controllers\\Api\\Accountant\\SystemController@createBackup\n"
           },
           "response": []
         }

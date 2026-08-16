@@ -2,14 +2,24 @@
 
 namespace Tests\Feature\Accountant;
 
+use App\Enums\AuditAction;
+use App\Enums\BackupStatus;
+use App\Enums\BatchStatus;
 use App\Enums\InventoryAdjustmentType;
 use App\Enums\InventoryStatus;
 use App\Enums\PayrollAdvanceStatus;
 use App\Enums\ShipmentStatus;
 use App\Enums\ShipmentTransferType;
+use App\Enums\StaffNotificationType;
 use App\Enums\SupplyRequestStatus;
+use App\Enums\TaskPriority;
+use App\Enums\TaskStatus;
 use App\Enums\TreasuryCategory;
+use App\Models\AuditLog;
 use App\Models\Branch;
+use App\Models\Course;
+use App\Models\Employee;
+use App\Models\Teacher;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -338,6 +348,218 @@ class AccountantSchemaTest extends TestCase
         // The dispatch fee is booked through the same treasury as everything else, so the
         // category has to exist there or the expense cannot be written at all.
         $this->assertContains('shipping', TreasuryCategory::values());
+    }
+
+    // ---------------------------------------------------------------------
+    // Phase 3 — courses, audit, staff feed, backups
+    // ---------------------------------------------------------------------
+
+    public function test_the_six_phase_three_tables_exist(): void
+    {
+        foreach ([
+            'course_batches',
+            'course_batch_sessions',
+            'audit_logs',
+            'staff_notifications',
+            'staff_tasks',
+            'database_backups',
+        ] as $table) {
+            $this->assertTrue(Schema::hasTable($table), "missing table: {$table}");
+        }
+    }
+
+    public function test_the_phase_three_tables_carry_their_columns(): void
+    {
+        $expected = [
+            'course_batches' => [
+                'code', 'course_id', 'branch_id', 'teacher_id', 'instructor_name',
+                'start_date', 'schedule_days', 'total_sessions', 'max_capacity',
+                'status', 'created_by', 'deleted_at',
+            ],
+            'course_batch_sessions' => [
+                'course_batch_id', 'lesson_plan_id', 'sequence', 'session_date',
+            ],
+            'audit_logs' => [
+                'user_id', 'employee_id', 'branch_id', 'action',
+                'entity_name', 'entity_id', 'ip_address', 'metadata', 'created_at',
+            ],
+            'staff_notifications' => [
+                'branch_id', 'type', 'title', 'message', 'entity_name', 'entity_id', 'read_at',
+            ],
+            'staff_tasks' => [
+                'branch_id', 'title', 'description', 'sender_employee_id', 'assignee_employee_id',
+                'due_date', 'priority', 'status', 'completed_at', 'deleted_at',
+            ],
+            'database_backups' => [
+                'code', 'file_name', 'file_path', 'disk', 'file_size_bytes',
+                'status', 'error', 'table_count', 'row_count', 'created_by',
+            ],
+        ];
+
+        foreach ($expected as $table => $columns) {
+            foreach ($columns as $column) {
+                // One assertion per column, as above, so a failure names the column.
+                $this->assertTrue(Schema::hasColumn($table, $column),
+                    "missing column: {$table}.{$column}");
+            }
+        }
+    }
+
+    /**
+     * `capacity` is the denominator of every occupancy figure GET /accountant/courses
+     * reports, and its nullability is the feature: a course nobody has sized is a real
+     * state that §2.2 excludes from the average. Defaulting it to 0 would make an unsized
+     * course indistinguishable from a course with no seats and drag the institute's
+     * average down with a number nobody typed — so the default is asserted, not just the
+     * column.
+     */
+    public function test_a_course_is_unsized_until_somebody_sizes_it(): void
+    {
+        $this->assertTrue(Schema::hasColumn('courses', 'capacity'));
+
+        $this->assertNull(Course::factory()->create()->fresh()->capacity,
+            'a course created without a capacity must stay NULL, never 0');
+
+        $this->assertSame(20, (int) Course::factory()->create(['capacity' => 20])->fresh()->capacity);
+    }
+
+    /**
+     * unique(course_batch_id, sequence) is what stops a retried generation from doubling
+     * a cohort's timetable — two rows numbered 3 means every "session 3 of 12" answer
+     * picks one arbitrarily and the count no longer matches `total_sessions`. Asserted by
+     * inserting the duplicate rather than by reading the index, as inventory_stocks is: an
+     * index the driver does not actually enforce satisfies a listing perfectly.
+     */
+    public function test_a_second_session_with_the_same_sequence_in_a_batch_is_refused(): void
+    {
+        $batchId = $this->batchRow();
+
+        $row = [
+            'course_batch_id' => $batchId,
+            'sequence' => 3,
+            'session_date' => '2026-09-06',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ];
+
+        DB::table('course_batch_sessions')->insert($row);
+
+        try {
+            DB::table('course_batch_sessions')->insert(array_merge($row, ['session_date' => '2026-09-13']));
+            $this->fail('a second course_batch_sessions row with the same sequence was accepted; '
+                .'unique(course_batch_id, sequence) is missing or not enforced');
+        } catch (QueryException $e) {
+            $this->assertStringContainsStringIgnoringCase('unique', $e->getMessage());
+        }
+
+        $this->assertSame(1, DB::table('course_batch_sessions')
+            ->where('course_batch_id', $batchId)->where('sequence', 3)->count());
+        $this->assertSame('2026-09-06', substr((string) DB::table('course_batch_sessions')
+            ->where('course_batch_id', $batchId)->value('session_date'), 0, 10),
+            'the refused insert must not have moved the surviving session');
+    }
+
+    /**
+     * The audit trail is append-only, and the schema is where that is enforced rather
+     * than merely intended: with no `updated_at` there is nothing for an edit to stamp,
+     * and with no `deleted_at` there is nothing to hide a line behind. `created_at` is
+     * `useCurrent()` so a row written straight through the query builder — bypassing
+     * Eloquent, as any later console tool would — is still dated.
+     */
+    public function test_an_audit_line_is_stamped_on_insert_and_can_never_be_updated(): void
+    {
+        $this->assertTrue(Schema::hasColumn('audit_logs', 'created_at'));
+
+        $this->assertFalse(Schema::hasColumn('audit_logs', 'updated_at'),
+            'audit_logs must not carry updated_at: a log line is never edited');
+        $this->assertFalse(Schema::hasColumn('audit_logs', 'deleted_at'),
+            'audit_logs must not soft-delete');
+
+        $this->assertNull(AuditLog::UPDATED_AT,
+            'AuditLog must never try to write updated_at');
+
+        // 45 characters — an IPv6 literal with an embedded IPv4 tail, the widest address
+        // request()->ip() can hand over. A narrower column loses the end of it.
+        $ipv6 = '1234:5678:9abc:def0:1234:5678:255.255.255.255';
+        $this->assertSame(45, strlen($ipv6));
+
+        $id = DB::table('audit_logs')->insertGetId([
+            'action' => AuditAction::RECORD_TRANSACTION->value,
+            'entity_name' => 'TreasuryTransactions',
+            'ip_address' => $ipv6,
+        ]);
+
+        $row = DB::table('audit_logs')->find($id);
+
+        $this->assertNotNull($row->created_at,
+            'created_at is not useCurrent(): a line written through the query builder is undated');
+        $this->assertSame($ipv6, $row->ip_address,
+            'ip_address is too narrow to hold an IPv6 literal');
+    }
+
+    /**
+     * Which Phase 3 rows may be revised and which are evidence. A batch is a plan and a
+     * task is work, so both keep an undo; a timetable row belongs to its batch and
+     * cascades with it; and the audit trail, the feed and the backup log are records of
+     * things that happened — hiding one is the divergence spec §2.3 forbids for stock,
+     * for the same reason.
+     */
+    public function test_only_the_two_revisable_phase_three_tables_soft_delete(): void
+    {
+        foreach (['course_batches', 'staff_tasks'] as $table) {
+            $this->assertTrue(Schema::hasColumn($table, 'deleted_at'),
+                "{$table} must soft-delete");
+        }
+
+        foreach (['course_batch_sessions', 'audit_logs', 'staff_notifications', 'database_backups'] as $table) {
+            $this->assertFalse(Schema::hasColumn($table, 'deleted_at'),
+                "{$table} must not soft-delete");
+        }
+    }
+
+    public function test_the_phase_three_enums_expose_their_values(): void
+    {
+        $this->assertSame(['active', 'completed', 'cancelled'], BatchStatus::values());
+        $this->assertSame(['pending', 'in_progress', 'completed'], TaskStatus::values());
+        $this->assertSame(['low', 'medium', 'high'], TaskPriority::values());
+        $this->assertSame(['low_stock', 'unpaid_student'], StaffNotificationType::values());
+        $this->assertSame(['pending', 'completed', 'failed'], BackupStatus::values());
+
+        // The audit trail's covered set is fixed by spec §2.3 and cast on the model, so a
+        // case removed here silently stops being writable at all.
+        $this->assertContains('record_transaction', AuditAction::values());
+        $this->assertContains('create_batch', AuditAction::values());
+        $this->assertContains('create_backup', AuditAction::values());
+    }
+
+    /**
+     * A cohort row and the four rows it needs to exist. Built through the query builder
+     * because the point is the constraint, not the model.
+     */
+    private function batchRow(): int
+    {
+        $branch = Branch::factory()->create();
+        $employee = Employee::factory()->create(['branch_id' => $branch->id]);
+        $teacher = Teacher::factory()->create(['employee_id' => $employee->id]);
+        $course = Course::factory()->create(['branch_id' => $branch->id]);
+
+        $id = DB::table('course_batches')->insertGetId([
+            'code' => 'BATCH-SCHEMA-1',
+            'course_id' => $course->id,
+            'branch_id' => $branch->id,
+            'teacher_id' => $teacher->id,
+            'instructor_name' => 'Schema fixture',
+            'start_date' => '2026-09-06',
+            'schedule_days' => json_encode(['SUN']),
+            'total_sessions' => 12,
+            'max_capacity' => 20,
+            'status' => BatchStatus::ACTIVE->value,
+            'created_by' => $employee->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        return $id;
     }
 
     // ---------------------------------------------------------------------
