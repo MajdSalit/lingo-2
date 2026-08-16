@@ -7,7 +7,11 @@ use App\Enums\BackupStatus;
 use App\Enums\BatchStatus;
 use App\Enums\InventoryAdjustmentType;
 use App\Enums\InventoryStatus;
+use App\Enums\InventoryTxType;
 use App\Enums\PayrollAdvanceStatus;
+use App\Enums\PayrollApprovalStatus;
+use App\Enums\RecipientCategory;
+use App\Enums\RegistrationReceiptStatus;
 use App\Enums\ShipmentStatus;
 use App\Enums\ShipmentTransferType;
 use App\Enums\StaffNotificationType;
@@ -18,6 +22,7 @@ use App\Enums\TreasuryCategory;
 use App\Models\AuditLog;
 use App\Models\Branch;
 use App\Models\Course;
+use App\Models\DashboardActivityDismissal;
 use App\Models\Employee;
 use App\Models\Teacher;
 use Illuminate\Database\QueryException;
@@ -241,7 +246,18 @@ class AccountantSchemaTest extends TestCase
 
     public function test_inventory_money_columns_are_decimal_and_never_float(): void
     {
-        foreach (self::MONEY_COLUMNS as $table => $columns) {
+        $this->assertMoneyColumns(self::MONEY_COLUMNS);
+    }
+
+    /**
+     * Extracted in Phase 4 so its three money tables are held to the identical standard
+     * rather than to a second, drifting copy of it.
+     *
+     * @param  array<string, array<int, string>>  $map
+     */
+    private function assertMoneyColumns(array $map): void
+    {
+        foreach ($map as $table => $columns) {
             foreach ($columns as $column) {
                 $type = $this->columnType($table, $column);
 
@@ -536,6 +552,314 @@ class AccountantSchemaTest extends TestCase
         $this->assertContains('create_backup', AuditAction::values());
     }
 
+    // ---------------------------------------------------------------------
+    // Phase 4 — the v4 gap-analysis contracts
+    // ---------------------------------------------------------------------
+
+    /**
+     * Phase 4's money, on the same terms as MONEY_COLUMNS above: Blueprint's float() is
+     * double(8,2) in MySQL, a ceiling of 999,999.99 — below one SYP-new course fee and
+     * far below a branch's monthly payroll transfer. SQLite ignores the width, so CI
+     * cannot see the ceiling; the width assertion below is MySQL-only for that reason.
+     *
+     * @var array<string, array<int, string>>
+     */
+    private const PHASE_4_MONEY_COLUMNS = [
+        'inventory_operations' => ['amount_usd', 'amount_syp_new'],
+        'registration_receipts' => ['total_amount_usd', 'required_now_usd', 'paid_amount_usd'],
+        'payroll_periods' => ['requested_amount_syp_new', 'transferred_amount_syp_new'],
+    ];
+
+    public function test_the_five_phase_four_tables_exist(): void
+    {
+        foreach ([
+            'inventory_operations',
+            'registration_receipts',
+            'payroll_periods',
+            'dashboard_activity_dismissals',
+            'shipment_receipt_confirmations',
+        ] as $table) {
+            $this->assertTrue(Schema::hasTable($table), "missing table: {$table}");
+        }
+    }
+
+    public function test_the_phase_four_tables_carry_their_columns(): void
+    {
+        $expected = [
+            'inventory_operations' => [
+                'code', 'branch_id', 'inventory_item_id', 'inventory_adjustment_id',
+                'treasury_log_id', 'quantity', 'tx_type', 'recipient_category',
+                'recipient_name', 'academic_id', 'student_id',
+                'amount_usd', 'amount_syp_new', 'performed_by',
+            ],
+            'registration_receipts' => [
+                'code', 'branch_id', 'student_course_id', 'total_amount_usd',
+                'required_now_usd', 'paid_amount_usd', 'next_due_date', 'status', 'notes',
+                'treasury_log_id', 'collected_by', 'collected_at', 'deleted_at',
+            ],
+            'payroll_periods' => [
+                'branch_id', 'month', 'year', 'approval_status', 'rejection_reason',
+                'requested_amount_syp_new', 'transferred_amount_syp_new',
+                'submitted_by', 'approved_by', 'funds_confirmed_by',
+                'submitted_at', 'approved_at',
+                'funds_requested_at', 'funds_sent_at', 'funds_received_at',
+            ],
+            'dashboard_activity_dismissals' => ['employee_id', 'audit_log_id', 'created_at'],
+            'shipment_receipt_confirmations' => [
+                'code', 'tracking_no', 'shipment_id', 'branch_id',
+                'destination_branch', 'carrier', 'notes', 'confirmed_by',
+            ],
+        ];
+
+        foreach ($expected as $table => $columns) {
+            foreach ($columns as $column) {
+                // One assertion per column, as in every block above, so a failure names
+                // the column instead of saying "false is not true".
+                $this->assertTrue(Schema::hasColumn($table, $column),
+                    "missing column: {$table}.{$column}");
+            }
+        }
+    }
+
+    /**
+     * The four columns Phase 4 added to tables Phase 3 already built (spec §3.1). Each one
+     * is the difference between a read-only record and something a client writes:
+     * `target_role` is what POST /notifications addresses, `recipient_name` /
+     * `recipient_role` are what POST /tasks sends instead of an employee id, and `paid_at`
+     * is the settlement date GET /financials/fines reports.
+     *
+     * All four are nullable, which is not decoration: every row these three tables already
+     * hold predates them, and a NOT NULL addition would have failed the migration on any
+     * database with data in it.
+     */
+    public function test_the_four_phase_four_columns_landed_and_are_nullable(): void
+    {
+        $expected = [
+            'staff_notifications' => ['target_role'],
+            'staff_tasks' => ['recipient_name', 'recipient_role'],
+            'student_fines' => ['paid_at'],
+        ];
+
+        foreach ($expected as $table => $columns) {
+            foreach ($columns as $column) {
+                $this->assertTrue(Schema::hasColumn($table, $column),
+                    "missing column: {$table}.{$column}");
+                $this->assertTrue($this->columnIsNullable($table, $column),
+                    "{$table}.{$column} must be nullable: every row that predates it has no value");
+            }
+        }
+    }
+
+    /**
+     * The whole reason `payroll_periods` exists is that there is exactly one answer to
+     * "was August approved at this branch?". A second row is a second answer, and the
+     * ladder would then approve one of them and pay against the other — with
+     * POST /payroll/records/{id}/pay checking whichever the query happened to return.
+     *
+     * Asserted by inserting the duplicate rather than by reading the index, as
+     * inventory_stocks and course_batch_sessions are: a UNIQUE the driver does not
+     * actually enforce satisfies an index listing perfectly.
+     */
+    public function test_a_second_payroll_period_for_the_same_branch_and_month_is_refused(): void
+    {
+        $branch = Branch::factory()->create();
+
+        $row = [
+            'branch_id' => $branch->id,
+            'month' => 8,
+            'year' => 2026,
+            'approval_status' => PayrollApprovalStatus::PENDING_APPROVAL->value,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ];
+
+        DB::table('payroll_periods')->insert($row);
+
+        try {
+            DB::table('payroll_periods')->insert(array_merge($row, [
+                'approval_status' => PayrollApprovalStatus::PAYROLL_APPROVED->value,
+            ]));
+            $this->fail('a second payroll_periods row for the same branch and month was accepted; '
+                .'unique(branch_id, month, year) is missing or not enforced');
+        } catch (QueryException $e) {
+            $this->assertStringContainsStringIgnoringCase('unique', $e->getMessage());
+        }
+
+        $this->assertSame(1, DB::table('payroll_periods')
+            ->where('branch_id', $branch->id)->where('month', 8)->where('year', 2026)->count());
+        $this->assertSame(PayrollApprovalStatus::PENDING_APPROVAL->value, DB::table('payroll_periods')
+            ->where('branch_id', $branch->id)->value('approval_status'),
+            'the refused insert must not have advanced the surviving period');
+
+        // The same month at another branch is a different question and must be allowed —
+        // a unique on (month, year) alone would let one branch's approval block every
+        // other branch's payroll for that month.
+        DB::table('payroll_periods')->insert(array_merge($row, [
+            'branch_id' => Branch::factory()->create()->id,
+        ]));
+
+        $this->assertSame(2, DB::table('payroll_periods')->where('month', 8)->where('year', 2026)->count());
+    }
+
+    /**
+     * A dismissal is an assertion — "I have seen this one" — not an event, so dismissing
+     * twice is the same assertion and not a second one. The unique index is what closes
+     * the race in dismissActivity()'s firstOrCreate: two clicks arriving together both
+     * find nothing and both insert, and without the index the feed's NOT EXISTS would
+     * then be filtering against a table growing a row per click.
+     */
+    public function test_a_second_dismissal_of_the_same_line_by_the_same_employee_is_refused(): void
+    {
+        $branch = Branch::factory()->create();
+        $employee = Employee::factory()->create(['branch_id' => $branch->id]);
+
+        $auditLogId = DB::table('audit_logs')->insertGetId([
+            'action' => AuditAction::RECORD_TRANSACTION->value,
+            'entity_name' => 'TreasuryTransactions',
+            'branch_id' => $branch->id,
+        ]);
+
+        $row = ['employee_id' => $employee->id, 'audit_log_id' => $auditLogId];
+
+        DB::table('dashboard_activity_dismissals')->insert($row);
+
+        try {
+            DB::table('dashboard_activity_dismissals')->insert($row);
+            $this->fail('a second dashboard_activity_dismissals row for the same employee and line '
+                .'was accepted; unique(employee_id, audit_log_id) is missing or not enforced');
+        } catch (QueryException $e) {
+            $this->assertStringContainsStringIgnoringCase('unique', $e->getMessage());
+        }
+
+        $this->assertSame(1, DB::table('dashboard_activity_dismissals')
+            ->where('employee_id', $employee->id)->where('audit_log_id', $auditLogId)->count());
+
+        // A colleague dismissing the same line is a different assertion: the feed is
+        // per-person, and one employee hiding a card must not hide it for the branch.
+        DB::table('dashboard_activity_dismissals')->insert([
+            'employee_id' => Employee::factory()->create(['branch_id' => $branch->id])->id,
+            'audit_log_id' => $auditLogId,
+        ]);
+
+        $this->assertSame(2, DB::table('dashboard_activity_dismissals')
+            ->where('audit_log_id', $auditLogId)->count());
+    }
+
+    /**
+     * The opposite assertion, and it is the one worth writing down: tracking_no is
+     * INDEXED and deliberately NOT unique. A multi-leg transfer is legitimately confirmed
+     * by two branches under one waybill, and a clerk re-typing a number they already
+     * entered must get an answer rather than a 500 out of the database.
+     */
+    public function test_the_same_waybill_may_be_confirmed_more_than_once(): void
+    {
+        $branch = Branch::factory()->create();
+        $employee = Employee::factory()->create(['branch_id' => $branch->id]);
+
+        foreach (['SHPCNF-SCHEMA-1', 'SHPCNF-SCHEMA-2'] as $code) {
+            DB::table('shipment_receipt_confirmations')->insert([
+                'code' => $code,
+                'tracking_no' => 'ALF-2026-0042',
+                'branch_id' => $branch->id,
+                'confirmed_by' => $employee->id,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+
+        $this->assertSame(2, DB::table('shipment_receipt_confirmations')
+            ->where('tracking_no', 'ALF-2026-0042')->count(),
+            'tracking_no must not be unique: a multi-leg transfer is confirmed at both ends');
+    }
+
+    public function test_phase_four_money_columns_are_decimal_and_never_float(): void
+    {
+        $this->assertMoneyColumns(self::PHASE_4_MONEY_COLUMNS);
+    }
+
+    /**
+     * Which of the five may be revised and which are evidence. A receipt is a document —
+     * cancelling one has to leave what was asked for on the record — and it is the only
+     * one. The operations log, the period ladder, a dismissal and a receipt confirmation
+     * are all records of something that happened, and hiding one is the divergence spec
+     * §2.3 forbids for stock, for the same reason.
+     */
+    public function test_only_the_registration_receipt_soft_deletes(): void
+    {
+        $this->assertTrue(Schema::hasColumn('registration_receipts', 'deleted_at'),
+            'registration_receipts must soft-delete');
+
+        foreach ([
+            'inventory_operations',
+            'payroll_periods',
+            'dashboard_activity_dismissals',
+            'shipment_receipt_confirmations',
+        ] as $table) {
+            $this->assertFalse(Schema::hasColumn($table, 'deleted_at'),
+                "{$table} must not soft-delete");
+        }
+    }
+
+    /**
+     * A dismissal is stamped once and never edited, exactly like an audit line — so there
+     * is no updated_at for an edit to touch, and the model must not try to write one.
+     */
+    public function test_a_dismissal_is_stamped_once_and_never_updated(): void
+    {
+        $this->assertTrue(Schema::hasColumn('dashboard_activity_dismissals', 'created_at'));
+
+        $this->assertFalse(Schema::hasColumn('dashboard_activity_dismissals', 'updated_at'),
+            'dashboard_activity_dismissals must not carry updated_at: a dismissal is never edited');
+
+        $this->assertNull(DashboardActivityDismissal::UPDATED_AT,
+            'DashboardActivityDismissal must never try to write updated_at');
+
+        // useCurrent(), so a row written straight through the query builder is dated.
+        $branch = Branch::factory()->create();
+
+        $id = DB::table('dashboard_activity_dismissals')->insertGetId([
+            'employee_id' => Employee::factory()->create(['branch_id' => $branch->id])->id,
+            'audit_log_id' => DB::table('audit_logs')->insertGetId([
+                'action' => AuditAction::RECORD_TRANSACTION->value,
+                'entity_name' => 'TreasuryTransactions',
+            ]),
+        ]);
+
+        $this->assertNotNull(DB::table('dashboard_activity_dismissals')->find($id)->created_at,
+            'created_at is not useCurrent(): a dismissal written through the query builder is undated');
+    }
+
+    public function test_the_phase_four_enums_expose_their_values(): void
+    {
+        // Eight states, not the plan's seven: `rejected` is a state the period can be in,
+        // and the ladder has to be able to name it.
+        $this->assertSame([
+            'draft', 'pending_approval', 'payroll_approved', 'funds_requested',
+            'funds_sent_notification', 'funds_received', 'paid', 'rejected',
+        ], PayrollApprovalStatus::values());
+
+        $this->assertSame(['sale', 'issue', 'return'], InventoryTxType::values());
+        $this->assertSame(['student', 'teacher', 'admin'], RecipientCategory::values());
+        $this->assertSame(['pending', 'collected', 'cancelled'], RegistrationReceiptStatus::values());
+
+        // A dispense with a payment books an income voucher, so the category has to exist
+        // there or the money cannot be recorded at all. Same for an individual salary
+        // payment, which is an expense distinct from the date-windowed instructor payout.
+        $this->assertContains('inventory_sale', TreasuryCategory::values());
+        $this->assertContains('salary', TreasuryCategory::values());
+
+        // The nine actions spec §4.3 added. All nine are emitted — AuditActionCoverageTest
+        // proves that separately — but the cast on AuditLog means a case removed here
+        // silently stops being writable at all.
+        foreach ([
+            'dispense_inventory', 'pay_fine', 'collect_receipt',
+            'approve_payroll', 'reject_payroll', 'pay_payroll_record',
+            'create_task', 'send_notification', 'confirm_shipment_receipt',
+        ] as $action) {
+            $this->assertContains($action, AuditAction::values());
+        }
+    }
+
     /**
      * A cohort row and the four rows it needs to exist. Built through the query builder
      * because the point is the constraint, not the model.
@@ -606,6 +930,34 @@ class AccountantSchemaTest extends TestCase
         }
 
         return $types;
+    }
+
+    /**
+     * Whether a column accepts NULL. PRAGMA reports `notnull` as 0/1; MySQL's SHOW
+     * COLUMNS reports `Null` as YES/NO. doctrine/dbal is not installed, so each driver is
+     * asked directly, exactly as columnTypes() does.
+     */
+    private function columnIsNullable(string $table, string $column): bool
+    {
+        $connection = Schema::getConnection();
+
+        if ($connection->getDriverName() === 'sqlite') {
+            foreach ($connection->select('PRAGMA table_info("'.$table.'")') as $row) {
+                if ($row->name === $column) {
+                    return ! $row->notnull;
+                }
+            }
+
+            $this->fail("missing column: {$table}.{$column}");
+        }
+
+        foreach ($connection->select('SHOW COLUMNS FROM `'.$table.'`') as $row) {
+            if ($row->Field === $column) {
+                return strtoupper($row->Null) === 'YES';
+            }
+        }
+
+        $this->fail("missing column: {$table}.{$column}");
     }
 
     private function columnType(string $table, string $column): string

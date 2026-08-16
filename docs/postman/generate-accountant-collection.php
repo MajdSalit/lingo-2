@@ -186,6 +186,45 @@ const SAMPLES = [
     // is a deliberate choice and not the first enum case.
     'UpdateStaffTaskStatusRequest.status' => 'in_progress',
     'IndexStaffTasksRequest.status' => 'pending',
+    // Phase 4. The two cancelled-currency legs are declared by every v4 write body and
+    // REFUSED by the service when non-zero (spec §2.2), so the only value a runnable
+    // example may carry is 0 — the bare `numeric` fallback of 1.0 would ship five
+    // requests that are guaranteed 422s.
+    'sypOld' => 0,
+    'sypOldAmount' => 0,
+    // `status` again: the bare sample is the shipment ladder's `in_transit`, which is a
+    // 422 on either of these two lists. A fine's status is DERIVED (amount vs
+    // paid_amount) and a receipt's is stored.
+    'IndexStudentFinesRequest.status' => 'unpaid',
+    'IndexRegistrationReceiptsRequest.status' => 'pending',
+    // An accountant composing a notification is announcing, not reporting a shelf: the
+    // `in:` fallback would pick `low_stock`, which is the type the machinery writes.
+    'StoreStaffNotificationRequest.type' => 'announcement',
+    'targetRole' => 'accountant',
+    'recipientName' => 'Lina Khoury',
+    'recipientRole' => 'teacher',
+    'academicId' => 'STU-2026-101',
+    'category' => 'books',
+];
+
+/**
+ * Body fields a FormRequest DECLARES and the service then REFUSES, keyed
+ * "RequestClass.field". They are declared so they survive validated() and reach the
+ * service, which answers 422 rather than discarding them silently — so a generated
+ * example must not carry them at all, or every run of that request fails.
+ *
+ * `branchId` is here for the opposite reason: prepareForValidation() overwrites it from
+ * the URL segment, so a body value is ignored no matter what it says. Showing it would
+ * suggest a POST addressed to the main warehouse can be redirected onto a branch shelf.
+ *
+ * Every one of these still appears in the request's description, which lists the
+ * validation rules verbatim — the key is hidden from the example, not from the reader.
+ */
+const OMITTED_BODY_FIELDS = [
+    'UpdatePayrollRecordRequest.hourlyRateSYPNew',
+    'UpdatePayrollRecordRequest.hoursWorked',
+    'StoreInventoryItemRequest.branchId',
+    'DispenseInventoryRequest.branchId',
 ];
 
 $sampleFor = function (string $field, array $rules, ?string $requestClass = null) {
@@ -281,6 +320,17 @@ $pathSample = function (string $param, string $path) {
     if ($param === 'branchId') {
         return 2;
     }
+    // Phase 4. The period is the project's M-Y form everywhere, parsed with
+    // Carbon::createFromFormat — '1' is not a month.
+    if ($param === 'period') {
+        return 'Aug-2026';
+    }
+    // A payslip id is the composite of spec §2.7: staff and teachers are paid from two
+    // different tables, so a bare integer names two different people and is refused with
+    // 422. An example that cannot run is worse than no example.
+    if (str_contains($path, '/payroll/records/')) {
+        return 'EMP-12';
+    }
     if (str_contains($path, '/requests/')) {
         return 601;
     }
@@ -347,6 +397,10 @@ foreach ($routes as $route) {
 
     if ($hasBody) {
         foreach ($rules as $field => $set) {
+            if ($requestClass && in_array(class_basename($requestClass).'.'.$field, OMITTED_BODY_FIELDS, true)) {
+                continue;
+            }
+
             if (! str_contains($field, '.')) {
                 if (! in_array('array', $set, true)) {
                     $body[$field] = $sampleFor($field, $set, $requestClass);
@@ -425,7 +479,22 @@ foreach ($routes as $route) {
 $newFolders = [
     'Inventory — Stock' => [
         'description' => 'What the warehouse and a branch are holding. Cross-branch on purpose: any accountant may read any location.',
-        'patterns' => ['#^accountant/inventory/main$#', '#^accountant/inventory/branch/#'],
+        // Narrowed in Phase 4 so the counter routes below can claim their own folder:
+        // '#^accountant/inventory/branch/#' would otherwise swallow /dispense and
+        // /operations, which are a sale and its log rather than a shelf reading.
+        'patterns' => [
+            '#^accountant/inventory/main$#',
+            '#^accountant/inventory/main/items$#',
+            '#^accountant/inventory/branch/\{branchId\}$#',
+            '#^accountant/inventory/branch/\{branchId\}/items$#',
+        ],
+    ],
+    'Inventory — Counter Dispense' => [
+        'description' => 'Handing stock over the counter to a named student, teacher or administrator, with the money that changed hands. Not a deliverable claim: the recipient is free text, there is no arrears gate, and a payment is posted to the treasury as it is taken.',
+        'patterns' => [
+            '#^accountant/inventory/branch/\{branchId\}/dispense$#',
+            '#^accountant/inventory/branch/\{branchId\}/operations$#',
+        ],
     ],
     'Inventory — Supply Requests' => [
         'description' => 'A branch asks another location for stock. Raised by the target branch, actioned by the source; approving one creates a pending shipment.',
@@ -458,6 +527,33 @@ $newFolders = [
         'description' => 'Who did what, from where — and the data-only database dumps. The audit trail is append-only and branch-scoped; the backup list is institute-wide.',
         'patterns' => ['#^accountant/system/audit-logs#', '#^accountant/system/backups#'],
     ],
+    'Registration Receipts' => [
+        'description' => 'What a newly registered student was asked to pay, and the counter taking it. Collection is STRICT-MATCH against `required_now_usd` — anything else is a 400 — and it writes the payment through the ordinary student-payment path, so student_course and the treasury stay the single source of truth.',
+        'patterns' => ['#^accountant/registration/receipts#'],
+    ],
+    'Dashboard' => [
+        'description' => 'The landing page: the branch\'s figures for a timeframe, the recent-activity feed read off the audit trail, and the per-employee dismissal that hides one card. The DELETE writes a dashboard_activity_dismissals row and deletes no audit line.',
+        'patterns' => ['#^accountant/dashboard#'],
+    ],
+    // Phase 1 folders that Phase 4 added routes to. They are already in the collection,
+    // so only their `patterns` are used — the folder keeps the name, position and
+    // description it was written with, and the new items are appended to it.
+    'Treasury' => [
+        'description' => null,
+        'patterns' => ['#^accountant/treasury#'],
+    ],
+    'Students & Financials' => [
+        'description' => null,
+        'patterns' => ['#^accountant/financials#'],
+    ],
+    'Payroll' => [
+        'description' => null,
+        'patterns' => ['#^accountant/payroll#'],
+    ],
+    'Reports' => [
+        'description' => null,
+        'patterns' => ['#^accountant/reports#'],
+    ],
 ];
 
 // Phase 1's folders are rebuilt as they were — same order, same descriptions, same items
@@ -472,12 +568,6 @@ foreach ($existing['item'] as $folder) {
 $placed = [];
 
 foreach ($newFolders as $name => $folder) {
-    // On a rerun the folder is already in the file and its items came through the
-    // carry-over above, so re-adding it would append an empty duplicate.
-    if (in_array($name, array_column($existing['item'], 'name'), true)) {
-        continue;
-    }
-
     $items = [];
 
     // Filled pattern by pattern, so the reading order is the order the patterns are
@@ -493,6 +583,25 @@ foreach ($newFolders as $name => $folder) {
             $items[] = $generated[$key];
             $placed[$key] = true;
         }
+    }
+
+    // A folder already in the collection keeps its place, its name and its description;
+    // anything newly generated for it is APPENDED to the items it already has. Before
+    // Phase 4 this branch was a bare `continue` placed above the loop, because every
+    // earlier phase happened to add only whole new folders — so the moment a phase added
+    // a route under an existing prefix (the payroll ladder, the fines list, the receipt
+    // confirmation) all 26 of them fell through to "Ungrouped".
+    //
+    // Still idempotent: on a rerun those appended items match their routes and come back
+    // through $reused, so nothing is generated for them and nothing is appended twice.
+    $index = array_search($name, array_column($folders, 'name'), true);
+
+    if ($index !== false) {
+        if ($items) {
+            $folders[$index]['item'] = array_merge($folders[$index]['item'] ?? [], $items);
+        }
+
+        continue;
     }
 
     $folders[] = ['name' => $name, 'description' => $folder['description'], 'item' => $items];
@@ -599,9 +708,58 @@ This closes the collection: 54 routes, and there will be no more.
     `GET /accountant/system/backups/{id}`.
 TXT;
 
+$phase4Notes = <<<'TXT'
+
+PHASE 4 — THE v4 GAP-ANALYSIS CONTRACTS (27 more endpoints, 26 more routes, 80 in total)
+-----------------------------------------------------------------------------------------
+27 endpoints but 26 routes: endpoint 22 is `GET /accountant/tasks?direction=sent`, a query
+parameter on the `GET /accountant/tasks` Phase 3 already shipped, not a route of its own.
+
+24. NOTE 21 ABOVE IS NOW OUT OF DATE, and is left standing because it records what was
+    true for three phases. v4 makes the accountant a SENDER: `POST /accountant/tasks` and
+    `POST /accountant/notifications` both exist. Neither is gated — any authenticated
+    caller can announce to a whole branch and raise a task in their own name. The
+    WebSocket channel is still not implemented.
+25. `sypOld` / `sypOldAmount` ARE DECLARED ON EVERY v4 WRITE BODY AND REFUSED WHEN
+    NON-ZERO — 422, not a silent discard (spec §2.2). The examples send 0. Dropping a leg
+    a cashier says they took would leave the drawer short with the receipt agreeing.
+26. THE PAYROLL LADDER IS THE REASON `payroll_periods` EXISTS:
+    draft → pending_approval → payroll_approved → funds_requested →
+    funds_sent_notification → funds_received → paid, with `rejected` reachable from
+    pending_approval. `POST /accountant/payroll/records/{id}/pay` answers 409 unless the
+    period reads `funds_received`. Illegal transitions are 409, not 400 — every rung here
+    IS reachable, just not yet.
+27. `{period}` IS THE PROJECT'S `M-Y` FORM (`Aug-2026`) and a payslip id is the COMPOSITE
+    `EMP-{id}` / `TCH-{id}` (spec §2.7): staff and teachers are paid from two different
+    tables, so a bare integer names two different people and is refused. `hourlyRateSYPNew`
+    and `hoursWorked` are accepted by validation and then refused with 422 — no payroll
+    table has an hourly rate or an hours column, and this project pays teachers per
+    session. The three manager-only endpoints (approve, reject, funds) are NOT role-gated;
+    see note 16's gap, which this makes materially worse.
+28. RECEIPT COLLECTION IS STRICT-MATCH AND USD-ONLY. Anything other than the receipt's
+    `required_now_usd` exactly is a 400. `remainingUSD` is computed, never stored, and a
+    receipt reads `collected` once its instalment is taken even when the enrolment still
+    owes money. A branch requiring 100-dollar serials needs a `banknotes` entry.
+29. A DISPENSE IS NOT A DELIVERABLE CLAIM. The recipient is a student, a teacher or an
+    administrator by typed name; there is no arrears gate because payment is taken now;
+    and quantity over stock is 409 with the contract's Arabic string, not a validation
+    error. The stock still moves through the adjustments ledger and the money still
+    through the treasury.
+30. THE DASHBOARD SHAPES ARE INFERRED FROM VIEW PROPS, NOT CONTRACTED (spec §2.9 — the
+    warning is in the contract's own description). Every number is read from the database;
+    what is reproduced from the mock is the FORMATTING, including a `$` printed in front
+    of a SYP-new figure — the `*_syp_new` key beside it carries the real number.
+    `DELETE /accountant/dashboard/activities/{id}` writes a per-employee dismissal row and
+    deletes no audit line; there is no un-dismiss route.
+31. CONFIRMING A SHIPMENT RECEIPT CHANGES NOTHING ON THE SHIPMENT. It is the receiving
+    end's assertion, keyed on the tracking number off the paper, and it is deliberately
+    not branch-gated. `PUT /accountant/shipments/{id}/status` remains the sender's ladder,
+    so the two records can be reconciled instead of one overwriting the other.
+TXT;
+
 $description = preg_replace(
     '/Accountant role — \d+ endpoints/',
-    'Accountant role — 54 endpoints',
+    'Accountant role — 80 endpoints',
     trim($existing['info']['description'])
 );
 
@@ -611,6 +769,10 @@ if (! str_contains($description, 'PHASE 2 — INVENTORY & SHIPPING')) {
 
 if (! str_contains($description, 'PHASE 3 — COURSES, AUDIT')) {
     $description .= "\n\n".$phase3Notes;
+}
+
+if (! str_contains($description, 'PHASE 4 — THE v4 GAP-ANALYSIS')) {
+    $description .= "\n\n".$phase4Notes;
 }
 
 $collection['info']['description'] = $description;

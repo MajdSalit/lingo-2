@@ -330,14 +330,34 @@ class AccountantRouteCoverageTest extends TestCase
     }
 
     /**
-     * Secretary belongs to a teammate. Not one byte of it may move — not even
-     * formatting — so this compares against main rather than against HEAD.
+     * The commit that last legitimately touched Secretary code, and the point every
+     * comparison below is made against.
+     *
+     * It is a pinned SHA rather than `main` on purpose. These two tests originally
+     * diffed the working tree against `main`, which worked only while the accountant
+     * work sat on a feature branch. Once it was merged and `main` became HEAD, the
+     * comparison could no longer see a single committed change — it could only catch
+     * *uncommitted* edits, which is the one case that needs a guard least. The tests
+     * passed for seven commits while proving nothing.
+     *
+     * Update this constant ONLY when the Secretary's owner changes their own code,
+     * and update it deliberately.
      */
-    public function test_secretary_code_is_byte_identical_to_main(): void
-    {
-        $this->skipUnlessMainIsAvailable();
+    private const SECRETARY_BASELINE = '1f3275aeea3328c1426cddbdcac4bf08b49b952c';
 
-        $changed = $this->git('diff main --name-only');
+    /**
+     * Secretary belongs to a teammate. Not one byte of it may move — not even
+     * formatting.
+     *
+     * Covers committed and uncommitted changes alike: `git diff <baseline>` compares
+     * the working tree against that commit, so anything added on top of it — staged,
+     * unstaged or already committed — shows up here.
+     */
+    public function test_secretary_code_is_byte_identical_to_its_baseline(): void
+    {
+        $this->skipUnlessBaselineIsAvailable();
+
+        $changed = $this->git('diff '.self::SECRETARY_BASELINE.' --name-only');
 
         $touched = array_values(array_filter(
             preg_split('/\R/', $changed, -1, PREG_SPLIT_NO_EMPTY) ?: [],
@@ -345,7 +365,7 @@ class AccountantRouteCoverageTest extends TestCase
         ));
 
         $this->assertSame([], $touched,
-            'Secretary files differ from main: '.implode(', ', $touched));
+            'Secretary files have moved since '.self::SECRETARY_BASELINE.': '.implode(', ', $touched));
     }
 
     /**
@@ -354,13 +374,15 @@ class AccountantRouteCoverageTest extends TestCase
      */
     public function test_the_secretary_lines_of_the_route_file_are_unchanged(): void
     {
-        $this->skipUnlessMainIsAvailable();
+        $this->skipUnlessBaselineIsAvailable();
 
-        $onMain = $this->secretaryLines($this->git('show main:routes/api.php'));
+        $atBaseline = $this->secretaryLines(
+            $this->git('show '.self::SECRETARY_BASELINE.':routes/api.php')
+        );
         $onHead = $this->secretaryLines((string) file_get_contents(base_path('routes/api.php')));
 
-        $this->assertSame($onMain, $onHead,
-            'the Secretary lines in routes/api.php no longer match main');
+        $this->assertSame($atBaseline, $onHead,
+            'the Secretary lines in routes/api.php have moved since the baseline');
     }
 
     /** @return Collection<int, \Illuminate\Routing\Route> */
@@ -386,13 +408,13 @@ class AccountantRouteCoverageTest extends TestCase
     }
 
     /**
-     * CI checks out a single branch, so `main` is not always a local ref there.
+     * CI often clones shallow, so a commit this old is not always present there.
      * Skipping beats a red build for a reason that has nothing to do with the code.
      */
-    private function skipUnlessMainIsAvailable(): void
+    private function skipUnlessBaselineIsAvailable(): void
     {
-        if (trim($this->git('rev-parse --verify main')) === '') {
-            $this->markTestSkipped('no local `main` ref to compare against');
+        if (trim($this->git('cat-file -t '.self::SECRETARY_BASELINE)) !== 'commit') {
+            $this->markTestSkipped('baseline commit '.self::SECRETARY_BASELINE.' is not in this clone');
         }
     }
 }
