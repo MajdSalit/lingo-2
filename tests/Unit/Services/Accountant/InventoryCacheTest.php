@@ -38,7 +38,9 @@ class InventoryCacheTest extends TestCase
      * @var array<class-string, array<int, string>>
      */
     private const READS = [
-        InventoryServiceInterface::class => ['mainStock', 'branchStock', 'reconciliation'],
+        // `operations` is Phase 4's dispensing log: branch-keyed, newest first, and a
+        // read like the three before it (spec §4.1 fences mutations, not reads).
+        InventoryServiceInterface::class => ['mainStock', 'branchStock', 'reconciliation', 'operations'],
         ShipmentServiceInterface::class => ['list'],
     ];
 
@@ -247,6 +249,9 @@ class InventoryCacheTest extends TestCase
             ],
             'InventoryServiceInterface::reconciliation' => [
                 InventoryServiceInterface::class, 'reconciliation', [1], [2],
+            ],
+            'InventoryServiceInterface::operations' => [
+                InventoryServiceInterface::class, 'operations', [1, [], 15], [2, [], 15],
             ],
             'ShipmentServiceInterface::list' => [
                 ShipmentServiceInterface::class, 'list',

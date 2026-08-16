@@ -4,8 +4,11 @@ namespace App\Decorators\Accountant\InventoryService;
 
 use App\Interfaces\Accountant\InventoryServiceInterface;
 use App\Models\InventoryAdjustment;
+use App\Models\InventoryOperation;
+use App\Models\InventoryStock;
 use App\Models\InventorySupplyRequest;
 use App\Models\StudentDeliverable;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -159,5 +162,56 @@ class CachedInventoryService implements InventoryServiceInterface
         $this->bump();
 
         return $result;
+    }
+
+    /**
+     * The treasury's counter, as CachedTreasuryService spells it.
+     *
+     * Repeated as a literal rather than referenced, because that decorator holds it as a
+     * literal too — but never re-derived at a call site: spec §5 requires a dispense to
+     * orphan BOTH domains, and Phase 1 shipped a cross-service staleness bug by bumping
+     * one of two counters. One name, one place, in this file.
+     */
+    private const TREASURY_VERSION_KEY = 'treasury_version';
+
+    public function addStockItem(array $data, int $branchId, int $employeeId): InventoryStock
+    {
+        $result = $this->innerService->addStockItem($data, $branchId, $employeeId);
+        // A new shelf changes the item list AND the stats above it — total stock, and the
+        // low-stock alert count the moment an opening quantity lands under its minimum.
+        $this->bump();
+
+        return $result;
+    }
+
+    public function dispense(array $data, int $branchId, int $employeeId): InventoryOperation
+    {
+        $result = $this->innerService->dispense($data, $branchId, $employeeId);
+        // BOTH counters (spec §5). A dispense moves the shelf and, when it is a sale,
+        // puts money in the drawer — so the branch stock read and the treasury's
+        // transaction list and daily stats are all stale afterwards. Bumping only this
+        // subsystem's counter is exactly the cross-service staleness bug Phase 1 shipped:
+        // the numbers each look right and the drawer disagrees with the counter for an
+        // hour. The inner Cached treasury decorator bumps its own counter as well, and
+        // that redundancy is the point — this call site does not depend on a decorator
+        // two layers down to keep the promise this one made.
+        $this->bump(self::VERSION_KEY, self::TREASURY_VERSION_KEY);
+
+        return $result;
+    }
+
+    public function operations(int $branchId, array $filters, int $perPage = 15): LengthAwarePaginator
+    {
+        $version = Cache::get(self::VERSION_KEY, 1);
+        $page = request()->integer('page', 1);
+
+        // The branch is in the key for the same reason as branchStock(): the query is
+        // branch-scoped by hand and the argument changes between requests on one
+        // connection. The filters are hashed rather than interpolated, unlike the
+        // shipment board's — `search` is free text, so an unhashed key would let any
+        // caller grow a Redis key to whatever length they liked.
+        $key = "inventory_operations_v{$version}_{$branchId}_".md5(json_encode($filters))."_page_{$page}_{$perPage}";
+
+        return Cache::remember($key, 3600, fn () => $this->innerService->operations($branchId, $filters, $perPage));
     }
 }

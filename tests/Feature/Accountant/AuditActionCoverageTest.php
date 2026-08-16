@@ -94,9 +94,12 @@ class AuditActionCoverageTest extends TestCase
      * Actions declared ahead of the code that will write them, and the task that owes it.
      *
      * Phase 4 puts the whole enum in place in Task 1 and adds the operations in Tasks
-     * 2-6, so for one phase these nine are real cases with no emitter. `NOT_WRITTEN_YET`
-     * could not carry them: it keys on `file_exists()`, and eight of the nine are owned
-     * by services that already exist and simply have not grown the method yet.
+     * 2-6, so for one phase these are real cases with no emitter. `NOT_WRITTEN_YET`
+     * could not carry them: it keys on `file_exists()`, and all but one are owned by
+     * services that already exist and simply have not grown the method yet.
+     *
+     * Task 2 emptied its own line: `dispense_inventory` is emitted by
+     * InventoryService::dispense() and is enforced by the coverage loop above.
      *
      * Built to expire the same way that one does, rather than to be a list somebody has
      * to remember to prune: the test below asserts each entry is **genuinely still
@@ -106,7 +109,6 @@ class AuditActionCoverageTest extends TestCase
      * @var array<string, string>
      */
     private const NOT_EMITTED_YET = [
-        'dispense_inventory' => 'plan Task 2 — InventoryService::dispense()',
         'pay_fine' => 'plan Task 3 — StudentFinanceService::payFine()',
         'collect_receipt' => 'plan Task 3 — RegistrationReceiptService::collect()',
         'approve_payroll' => 'plan Task 4 — AccountantPayrollService::approvePeriod()',

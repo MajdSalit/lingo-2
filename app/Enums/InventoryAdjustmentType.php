@@ -20,6 +20,11 @@ enum InventoryAdjustmentType: string
     case SHIPMENT_IN = 'shipment_in';
     case STUDENT_CLAIM = 'student_claim';
     case STUDENT_RETURN = 'student_return';
+    // A counter sale or issue from POST /inventory/branch/{id}/dispense. Distinct from
+    // STUDENT_CLAIM because a dispense recipient may be a teacher or an administrator, and
+    // typing those as a student claim misstates the ledger for any report grouping by type.
+    case DISPENSE = 'dispense';
+    case DISPENSE_RETURN = 'dispense_return';
 
     public static function values(): array
     {

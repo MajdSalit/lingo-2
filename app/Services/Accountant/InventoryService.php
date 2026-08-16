@@ -4,15 +4,21 @@ namespace App\Services\Accountant;
 
 use App\Enums\AuditAction;
 use App\Enums\InventoryAdjustmentType;
+use App\Enums\InventoryTxType;
+use App\Enums\RecipientCategory;
 use App\Enums\ShipmentStatus;
 use App\Enums\ShipmentTransferType;
 use App\Enums\SupplyRequestStatus;
+use App\Enums\TreasuryCategory;
+use App\Enums\TreasuryLogType;
 use App\Exceptions\Accountant\AccountantApiException;
 use App\Interfaces\Accountant\InventoryServiceInterface;
 use App\Interfaces\Accountant\StudentFinanceServiceInterface;
+use App\Interfaces\Accountant\TreasuryServiceInterface;
 use App\Models\Branch;
 use App\Models\InventoryAdjustment;
 use App\Models\InventoryItem;
+use App\Models\InventoryOperation;
 use App\Models\InventoryPhysicalCount;
 use App\Models\InventoryStock;
 use App\Models\InventorySupplyRequest;
@@ -22,6 +28,7 @@ use App\Models\Student;
 use App\Models\StudentDeliverable;
 use App\Services\AuditLogger;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -70,6 +77,17 @@ class InventoryService implements InventoryServiceInterface
     private const ARREARS_MESSAGE = 'الطالب محظور بسبب متأخرات مالية';
 
     /**
+     * The contract's 409 body on the dispense endpoint, verbatim: "the requested quantity
+     * is not available in this branch's stock".
+     *
+     * 409 and not the 422 InventoryMovementService raises for the same shortfall: the
+     * body is well-formed and the caller is allowed to do this — the shelf is simply
+     * empty, which is a state that changes when the next shipment lands. That is what a
+     * caller retries on, and it is what 409 means.
+     */
+    private const INSUFFICIENT_STOCK_MESSAGE = 'الكمية المطلوبة غير متوفرة في مخزون الفرع';
+
+    /**
      * How long a loan runs when the body does not say.
      *
      * NOT from the contract — no Phase 2 Postman collection is in the repo, and nothing
@@ -84,6 +102,13 @@ class InventoryService implements InventoryServiceInterface
     public function __construct(
         private readonly InventoryMovementService $movements,
         private readonly StudentFinanceServiceInterface $studentFinance,
+        // Task 2's dispense takes money at the counter, and every leg of it goes through
+        // record() (spec §2.3) — it owns the exchange-rate guard, the negative-amount
+        // guard, the drawer lock and the audit line. Defaulted, like the two below, so
+        // the hand-built instances in the unit tests keep working unchanged; the
+        // container still resolves the interface, which reaches the full
+        // Logged(Cached(TreasuryService)) pipeline the rest of the API sees.
+        private readonly TreasuryServiceInterface $treasuryService = new TreasuryService(new ExchangeRateService),
         // Defaulted to the class the container injects anyway, so the hand-built
         // instances in the unit tests keep working unchanged; a class-typed parameter is
         // still resolved through make() when the binding builds this service.
@@ -666,6 +691,260 @@ class InventoryService implements InventoryServiceInterface
         ]);
     }
 
+    // ---- Phase 4 Task 2: stock intake, dispensing and the operations log ----------------
+
+    /**
+     * {@inheritDoc}
+     */
+    #[Override]
+    public function addStockItem(array $data, int $branchId, int $employeeId): InventoryStock
+    {
+        // The location, and the branch rule that goes with it, before anything is
+        // resolved or written: a foreign branch must leave with nothing on any table
+        // (spec §4.1). `branchId` reaches here from the URL — the FormRequest overwrites
+        // whatever the body said — so `POST /inventory/main/items`, which has no such
+        // segment, arrives with null and means the warehouse.
+        $location = $this->stockingLocation($data, $branchId);
+
+        $stock = DB::transaction(function () use ($data, $location, $employeeId) {
+            $item = $this->catalogueRowFor($data);
+
+            // firstOrCreate, not apply(): the row has to exist even when the opening
+            // quantity is zero — a branch that stocks an item and has none of it yet is
+            // a real state, and it is the row the first delivery increments. This writes
+            // the row, never the quantity, which is the invariant
+            // InventoryMovementService owns.
+            $stock = InventoryStock::firstOrCreate(
+                ['inventory_item_id' => $item->id, 'branch_id' => $location],
+                ['quantity' => 0, 'min_quantity' => (int) ($data['minQuantity'] ?? 0)]
+            );
+
+            // An existing shelf keeps its own reorder point unless the body restates it.
+            if (! $stock->wasRecentlyCreated && array_key_exists('minQuantity', $data)) {
+                $stock->update(['min_quantity' => (int) $data['minQuantity']]);
+            }
+
+            $opening = (int) ($data['quantity'] ?? 0);
+
+            if ($opening > 0) {
+                // A `correction`, and through the movement service like everything else.
+                // Writing inventory_stocks.quantity here instead would leave a shelf
+                // holding 40 units with nothing in the ledger saying where they came
+                // from — unattributable stock is exactly what Phase 2 §2.3 forbids.
+                $adjustment = $this->movements->apply(
+                    (int) $item->id,
+                    $location,
+                    $opening,
+                    InventoryAdjustmentType::CORRECTION,
+                    $employeeId,
+                    ['reason' => 'Opening stock for "'.$item->title.'" at branch #'.$location],
+                );
+
+                // From the movement rather than a re-read: the two are written in the
+                // same transaction, and re-reading would report whatever a later
+                // movement had already done instead of the result of this call.
+                $stock->quantity = (int) $adjustment->quantity_after;
+            }
+
+            return $stock->setRelation('item', $item);
+        });
+
+        // No audit line: AuditAction has no case for stocking a shelf (spec §4.3 lists
+        // the nine this phase adds and this is not one of them), and the movement itself
+        // is already in inventory_adjustments with the employee who made it.
+        return $stock;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    #[Override]
+    public function dispense(array $data, int $branchId, int $employeeId): InventoryOperation
+    {
+        // 1. Branch, first and before every other refusal (spec §4.1). Handing out
+        //    another branch's stock empties a shelf nobody at that location agreed to
+        //    empty, and the operations log would name them as the ones who did it.
+        if ((int) ($data['branchId'] ?? 0) !== $branchId) {
+            throw AccountantApiException::forbidden(
+                'Unauthorized. You may only dispense stock at your own branch.'
+            );
+        }
+
+        // 2. The cancelled currency (spec §2.2). Accepted as a key and refused as a
+        //    value: three phases of schema carry two legs, and silently dropping money a
+        //    cashier says they took is the worst failure this surface has.
+        $this->refuseCancelledCurrency($data);
+
+        $item = InventoryItem::resolve($data['itemId'] ?? '');
+        $txType = $this->dispenseTxType($data['txType'] ?? '');
+        $category = $this->recipientCategory($data['recipientCategory'] ?? '');
+        $quantity = max(1, (int) ($data['quantity'] ?? 1));
+
+        $usd = (float) ($data['amountUSD'] ?? 0);
+        $sypNew = (float) ($data['amountSypNew'] ?? 0);
+
+        // 3. Only a sale carries money. An `issue` is a teacher collecting classroom
+        //    materials and a `return` is stock coming back; booking a receipt against
+        //    either would put cash in the drawer that the counter never took.
+        if ($txType !== InventoryTxType::SALE && ($usd > 0 || $sypNew > 0)) {
+            throw ValidationException::withMessages([
+                'txType' => 'Only a sale may carry a payment. An issue hands stock over free and a return brings it back.',
+            ]);
+        }
+
+        // 4. The student behind the typed academic id, when there is one. Resolved
+        //    before the transaction because it is a read the write does not depend on,
+        //    and NOT required: a teacher has no student_code, and an id that matches
+        //    nothing is still stored as typed (spec §3.2) rather than dropped.
+        $student = $this->studentBehind($data['academicId'] ?? null, $category);
+
+        $operation = DB::transaction(function () use (
+            $data, $item, $txType, $category, $quantity, $usd, $sypNew, $student, $branchId, $employeeId
+        ) {
+            // ---- CANONICAL LOCK ORDER: stock -> treasury --------------------------
+            // Stock first and taken by InventoryMovementService, which owns the order
+            // within it (spec §2.4). This is the same row apply() takes below, so it is
+            // already held by the time that runs.
+            $onTheShelf = $this->movements->lockedQuantities($branchId, [(int) $item->id])[(int) $item->id] ?? 0;
+
+            // The contract's 409, and it has to be raised HERE: apply() refuses the same
+            // movement with a 422 whose message is English and whose meaning is "the
+            // request was malformed", when in fact the request was fine and the shelf is
+            // empty. A return adds stock and can never fail this way.
+            if ($txType !== InventoryTxType::RETURN && $onTheShelf < $quantity) {
+                throw AccountantApiException::conflict(self::INSUFFICIENT_STOCK_MESSAGE);
+            }
+
+            // Direction is derived from the type, never accepted from the client: a
+            // caller who could send a positive delta on a sale would invent stock and
+            // take payment for it in the same request.
+            $delta = $txType === InventoryTxType::RETURN ? $quantity : -$quantity;
+
+            $adjustment = $this->movements->apply(
+                (int) $item->id,
+                $branchId,
+                $delta,
+                // DISPENSE, not STUDENT_CLAIM: the recipient here may be a teacher or an
+                // administrator, and typing those as a student claim puts a student's name
+                // on a row that never involved one — and misstates any report grouping by
+                // movement type. Phase 2's claim endpoint keeps STUDENT_CLAIM.
+                $txType === InventoryTxType::RETURN
+                    ? InventoryAdjustmentType::DISPENSE_RETURN
+                    : InventoryAdjustmentType::DISPENSE,
+                $employeeId,
+                [
+                    // Null for a teacher or an administrator, which is what the column
+                    // is nullable for.
+                    'student_id' => $student?->id,
+                    'reason' => 'Dispensed to '.$data['recipientName'].' ('.$category->value.')',
+                ],
+            );
+
+            $operation = InventoryOperation::create([
+                // `code` is unique and NOT NULL but the contract's value is derived from
+                // the row id, which does not exist until the insert has run. Rewritten
+                // below inside this same transaction, so the placeholder is never
+                // visible to anyone — the same treatment REQ- and SHP- get.
+                'code' => 'OP-'.Str::uuid(),
+                'branch_id' => $branchId,
+                'inventory_item_id' => $item->id,
+                'inventory_adjustment_id' => $adjustment->id,
+                'quantity' => $quantity,
+                'tx_type' => $txType->value,
+                'recipient_category' => $category->value,
+                'recipient_name' => $data['recipientName'],
+                // Stored as typed whether or not it resolved.
+                'academic_id' => $data['academicId'] ?? null,
+                'student_id' => $student?->id,
+                'amount_usd' => $usd,
+                'amount_syp_new' => $sypNew,
+                'performed_by' => $employeeId,
+            ]);
+
+            $operation->update(['code' => 'OP-'.$operation->id]);
+
+            if ($usd > 0 || $sypNew > 0) {
+                // Through record(), never into main_treasury_logs (spec §2.3): it holds
+                // the exchange-rate guard, the negative-amount guard and the drawer
+                // lock. A USD leg with no rate set throws out of here and rolls the
+                // movement above back with it, which is the correct outcome — stock that
+                // left the shelf against a payment that could not be booked is worse
+                // than a refused sale.
+                $log = $this->treasuryService->record($branchId, $employeeId, [
+                    'transaction_type' => TreasuryLogType::INCOME,
+                    'category' => TreasuryCategory::INVENTORY_SALE->value,
+                    'title' => 'Inventory sale — '.$operation->code,
+                    'description' => $quantity.' x '.$item->title.' to '.$data['recipientName'],
+                    'paid_usd' => $usd,
+                    'paid_syp_new' => $sypNew,
+                    'source_type' => 'inventory_operations',
+                    'source_id' => $operation->id,
+                    // Feeds usd_banknote_serials, and only when the recipient really is
+                    // a student — the column is a FK.
+                    'student_id' => $student?->id,
+                ]);
+
+                $operation->update(['treasury_log_id' => $log->id]);
+            }
+
+            $this->audit->record(
+                AuditAction::DISPENSE_INVENTORY->value,
+                'InventoryOperations',
+                (string) $operation->id,
+                [
+                    'branch_id' => $branchId,
+                    'inventory_item_id' => (int) $item->id,
+                    'quantity' => $quantity,
+                    'tx_type' => $txType->value,
+                    'recipient_category' => $category->value,
+                    'treasury_log_id' => $operation->treasury_log_id,
+                ],
+            );
+
+            // Set, not re-queried, for the resource's remaining_stock — the same reason
+            // claimDeliverable() hands its adjustment over.
+            return $operation->setRelation('adjustment', $adjustment);
+        });
+
+        // withTrashed() so dispensing the last copies of a retired catalogue entry still
+        // names what went over the counter.
+        return $operation->load(['item' => fn ($query) => $query->withTrashed()]);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    #[Override]
+    public function operations(int $branchId, array $filters, int $perPage = 15): LengthAwarePaginator
+    {
+        $query = InventoryOperation::query()
+            ->with(['item' => fn ($q) => $q->withTrashed()])
+            ->where('branch_id', $branchId)
+            // By id, not by created_at: two operations recorded in the same second would
+            // otherwise come back in whatever order the engine felt like, and page 2
+            // could repeat a row from page 1.
+            ->latest('id');
+
+        if (! empty($filters['type']) && $filters['type'] !== 'all') {
+            $query->where('tx_type', $filters['type']);
+        }
+
+        if (! empty($filters['search'])) {
+            // Escaped, then wrapped: a recipient typed with a % or an _ is a customer
+            // name, not a wildcard, and LIKE would otherwise widen the page silently.
+            $term = '%'.addcslashes((string) $filters['search'], '%_\\').'%';
+
+            // Grouped, not chained: an ungrouped orWhere would escape the branch
+            // predicate above it and put another branch's operations on the page.
+            $query->where(fn ($q) => $q
+                ->where('recipient_name', 'like', $term)
+                ->orWhere('academic_id', 'like', $term)
+                ->orWhere('code', 'like', $term));
+        }
+
+        return $query->paginate($perPage);
+    }
+
     // ---- internals ---------------------------------------------------------------------
 
     /**
@@ -940,5 +1219,168 @@ class InventoryService implements InventoryServiceInterface
             ->where('branch_id', $branchId)
             ->orderBy('inventory_item_id')
             ->get();
+    }
+
+    /**
+     * Which shelf `addStockItem()` is stocking, and the branch rule that guards it.
+     *
+     * A present `branchId` is the URL's `{branchId}` and must be the caller's own — you
+     * stock your own shelf (spec §4.1). Absent, the target is the main warehouse, which
+     * is how `POST /inventory/main/items` reaches this method with no branch segment of
+     * its own.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function stockingLocation(array $data, int $branchId): int
+    {
+        if (($data['branchId'] ?? null) !== null) {
+            if ((int) $data['branchId'] !== $branchId) {
+                throw AccountantApiException::forbidden(
+                    'Unauthorized. You may only add stock at your own branch.'
+                );
+            }
+
+            return $branchId;
+        }
+
+        $main = Branch::where('is_main_warehouse', true)->first();
+
+        if (! $main) {
+            // The same treatment mainStock() gives it: an install nobody has configured
+            // is a 422 the caller can read, not a 500 production swallows. Nothing in
+            // the API can set the flag, so the fix is a seeder run, not a retry.
+            throw ValidationException::withMessages([
+                'branch' => 'No branch is flagged as the main warehouse. Stock cannot be added to it until one is.',
+            ]);
+        }
+
+        return (int) $main->id;
+    }
+
+    /**
+     * The catalogue row a stocking body names: an existing one when its `code` already
+     * exists, otherwise a new one.
+     *
+     * Reusing on a code match is the point. `inventory_items.code` is unique and the
+     * catalogue is institute-wide (there is no per-branch catalogue), so a second branch
+     * shelving 'MN-BK-101' is stocking the item that already exists — inserting again
+     * would raise a unique violation and answer 500 to a request that is entirely
+     * reasonable. The existing row is NOT edited: a branch putting a book on its shelf
+     * does not get to restate the institute's price for it.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function catalogueRowFor(array $data): InventoryItem
+    {
+        $code = trim((string) ($data['code'] ?? ''));
+
+        if ($code !== '') {
+            $existing = InventoryItem::where('code', $code)->first();
+
+            if ($existing) {
+                return $existing;
+            }
+        }
+
+        $item = InventoryItem::create([
+            // A placeholder when the body named no code, rewritten from the row id two
+            // lines down inside the caller's transaction — the same treatment REQ- and
+            // SHP- get, and for the same reason: the column is unique and NOT NULL.
+            'code' => $code !== '' ? $code : 'ITM-'.Str::uuid(),
+            'title' => $data['title'],
+            'category' => $data['category'],
+            'unit_cost_usd' => (float) ($data['unitCostUSD'] ?? 0),
+            // Nullable in the catalogue, and left null rather than zeroed: "free" and
+            // "not for sale" are different facts and both are real here.
+            'unit_price_usd' => $data['unitPriceUSD'] ?? null,
+            'is_returnable' => (bool) ($data['isReturnable'] ?? false),
+            'is_active' => true,
+        ]);
+
+        if ($code === '') {
+            $item->update(['code' => 'ITM-'.$item->id]);
+        }
+
+        return $item;
+    }
+
+    /**
+     * Spec §2.2: the cancelled currency is accepted as a key and refused as a value.
+     *
+     * The government cancelled it before a line of this API was written and three phases
+     * of schema carry two legs, so there is nowhere to put it. Answering 201 and dropping
+     * it would leave a cashier's drawer short by whatever they were handed, with the
+     * receipt agreeing that nothing was taken. Both spellings the v4 bodies use are
+     * checked, because a leg refused under one name and ignored under the other is the
+     * same silent loss.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function refuseCancelledCurrency(array $data): void
+    {
+        foreach (['sypOld', 'sypOldAmount'] as $key) {
+            if ((float) ($data[$key] ?? 0) != 0.0) {
+                throw ValidationException::withMessages([
+                    $key => 'The old Syrian pound was cancelled and cannot be recorded. '
+                        .'Take the payment in USD or in the new pound, or record it as zero.',
+                ]);
+            }
+        }
+    }
+
+    /**
+     * The hand-over type, as an enum.
+     *
+     * Checked here as well as in the FormRequest because the service is also called
+     * directly, and because the value decides the DIRECTION of the stock movement — a
+     * value that fell through unrecognised would decide it by accident.
+     */
+    private function dispenseTxType(int|string $type): InventoryTxType
+    {
+        $resolved = InventoryTxType::tryFrom((string) $type);
+
+        if ($resolved === null) {
+            throw ValidationException::withMessages([
+                'txType' => 'A dispense is a sale, an issue or a return.',
+            ]);
+        }
+
+        return $resolved;
+    }
+
+    /** Who took the stock, as an enum. Same reasoning as dispenseTxType(). */
+    private function recipientCategory(int|string $category): RecipientCategory
+    {
+        $resolved = RecipientCategory::tryFrom((string) $category);
+
+        if ($resolved === null) {
+            throw ValidationException::withMessages([
+                'recipientCategory' => 'The recipient is a student, a teacher or an administrator.',
+            ]);
+        }
+
+        return $resolved;
+    }
+
+    /**
+     * The `students` row a typed academic id names, or null (spec §3.2).
+     *
+     * Only ever looked up for a student recipient: a teacher's staff number could
+     * coincidentally match a student_code, and resolving it would attach somebody else's
+     * student id to the operation and to the ledger row behind it.
+     *
+     * A miss is null, not a refusal. The clerk is holding the item and the person in
+     * front of them; an id they mistyped is worth recording as typed rather than
+     * refusing the sale over.
+     */
+    private function studentBehind(?string $academicId, RecipientCategory $category): ?Student
+    {
+        $academicId = trim((string) $academicId);
+
+        if ($category !== RecipientCategory::STUDENT || $academicId === '') {
+            return null;
+        }
+
+        return Student::where('student_code', $academicId)->first();
     }
 }

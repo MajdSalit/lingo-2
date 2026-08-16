@@ -4,8 +4,11 @@ namespace App\Decorators\Accountant\InventoryService;
 
 use App\Interfaces\Accountant\InventoryServiceInterface;
 use App\Models\InventoryAdjustment;
+use App\Models\InventoryOperation;
+use App\Models\InventoryStock;
 use App\Models\InventorySupplyRequest;
 use App\Models\StudentDeliverable;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 
@@ -193,5 +196,60 @@ class LoggedInventoryService implements InventoryServiceInterface
             Log::error("[InventoryService] FAILED to hand item {$item} to student {$studentId} at Branch ID: {$branchId}. Error: ".$e->getMessage());
             throw $e;
         }
+    }
+
+    public function addStockItem(array $data, int $branchId, int $employeeId): InventoryStock
+    {
+        $start = microtime(true);
+        $title = $this->scalar($data['title'] ?? null);
+        $qty = $this->scalar($data['quantity'] ?? 0);
+        // Absent means the main warehouse (spec §4.1), which is a different shelf from
+        // the caller's own — so the log has to say which one, not echo a missing key.
+        $where = ($data['branchId'] ?? null) !== null
+            ? 'Branch ID: '.$this->scalar($data['branchId'])
+            : 'the main warehouse';
+        Log::info("[InventoryService] Employee {$employeeId} stocking {$qty} x \"{$title}\" at {$where}");
+
+        try {
+            $result = $this->innerService->addStockItem($data, $branchId, $employeeId);
+            $ms = round((microtime(true) - $start) * 1000, 2);
+            Log::info("[InventoryService] Item {$result->inventory_item_id} now holds {$result->quantity} units at Branch ID: {$result->branch_id} in {$ms}ms");
+
+            return $result;
+        } catch (\Exception $e) {
+            Log::error("[InventoryService] FAILED to stock \"{$title}\" at {$where}. Error: ".$e->getMessage());
+            throw $e;
+        }
+    }
+
+    public function dispense(array $data, int $branchId, int $employeeId): InventoryOperation
+    {
+        $start = microtime(true);
+        $item = $this->itemRef($data);
+        $qty = $this->scalar($data['quantity'] ?? 1);
+        $to = $this->scalar($data['recipientName'] ?? null);
+        Log::info("[InventoryService] Employee {$employeeId} dispensing {$qty} x item {$item} to {$to} at Branch ID: {$branchId}");
+
+        try {
+            $result = $this->innerService->dispense($data, $branchId, $employeeId);
+            $ms = round((microtime(true) - $start) * 1000, 2);
+            // The voucher id is the half worth having: a sale that moved stock and booked
+            // no money is the one failure this endpoint can hide.
+            $voucher = $this->scalar($result->treasury_log_id, 'none');
+            Log::info("[InventoryService] Operation {$result->code} recorded (treasury voucher: {$voucher}) in {$ms}ms");
+
+            return $result;
+        } catch (\Exception $e) {
+            // Both refusals land here — a shelf too empty to serve (409) and a cancelled
+            // currency leg (422) — and both are exactly what somebody will later insist
+            // never happened.
+            Log::error("[InventoryService] FAILED to dispense {$qty} x item {$item} to {$to} at Branch ID: {$branchId}. Error: ".$e->getMessage());
+            throw $e;
+        }
+    }
+
+    public function operations(int $branchId, array $filters, int $perPage = 15): LengthAwarePaginator
+    {
+        return $this->innerService->operations($branchId, $filters, $perPage);
     }
 }

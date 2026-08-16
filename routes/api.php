@@ -225,6 +225,21 @@ Route::middleware('auth:sanctum')->group(function () {
         // than deriving (spec §2.9).
         Route::post('/students/{id}/deliverables/claim', [InventoryController::class, 'claimDeliverable']);
 
+        // Stocking a shelf, dispensing over the counter, and the log of what went out
+        // (phase 4, spec §4 endpoints 1-4). The two writes under /branch/{branchId} are
+        // fenced to the caller's own branch inside the service — 403, nothing written —
+        // while the operations log is a read and, like the stock reads above, is open to
+        // any branch. The location for /main/items is resolved from
+        // branches.is_main_warehouse, so that URL carries no branch segment at all.
+        //
+        // Registered after '/inventory/branch/{branchId}': that route is a GET and these
+        // add a segment, so the order is not load-bearing here, but literal-last keeps
+        // the block readable.
+        Route::post('/inventory/branch/{branchId}/items', [InventoryController::class, 'storeItem']);
+        Route::post('/inventory/main/items', [InventoryController::class, 'storeMainItem']);
+        Route::post('/inventory/branch/{branchId}/dispense', [InventoryController::class, 'dispense']);
+        Route::get('/inventory/branch/{branchId}/operations', [InventoryController::class, 'operations']);
+
         // Shipments. The board is cross-branch like the stock reads; the ladder is
         // fenced by branch inside the service — the source dispatches, the target
         // receives, either may cancel (spec §2.2).

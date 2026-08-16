@@ -109,24 +109,43 @@ class AccountantRouteCoverageTest extends TestCase
     ];
 
     /**
-     * 54 routes, and that is the whole Accountant collection: Phase 1's 32, the inventory
-     * phase's 13, and Phase 3's nine — the audit-log read, the three course routes, the
-     * three staff-feed ones and the two backup routes. The URIs are pinned, not just
-     * counted — a renamed path with the count intact is exactly the change a bare
-     * assertCount() waves through, and every one of these is a URL a frontend has already
-     * been handed.
+     * Phase 4's routes, added a task at a time and kept in their own list for the same
+     * reason as the three above: the phase boundary is worth keeping visible in the one
+     * file anybody checks it in. Task 2 opened it with the inventory four.
      *
-     * There is no POST /accountant/tasks and there will not be one: the contract has
-     * none, because tasks originate in another role's API (spec §2.5). There is no
-     * GET /system/backups/{id} either, and no download: the dump lands on the `local`
-     * disk, which is not web-reachable (spec §2.6).
+     * `/inventory/branch/{branchId}/items` and `/dispense` are writes fenced to the
+     * caller's own branch inside the service; `/inventory/main/items` carries no branch
+     * segment because the warehouse is resolved from `branches.is_main_warehouse`.
+     *
+     * @var array<int, string>
+     */
+    private const PHASE_4_ROUTES = [
+        'POST api/accountant/inventory/branch/{branchId}/items',
+        'POST api/accountant/inventory/main/items',
+        'POST api/accountant/inventory/branch/{branchId}/dispense',
+        'GET|HEAD api/accountant/inventory/branch/{branchId}/operations',
+    ];
+
+    /**
+     * 58 routes: Phase 1's 32, the inventory phase's 13, Phase 3's nine, and the four
+     * Phase 4 has landed so far. 81 is where this phase ends, so the number moves once
+     * per task until then. The URIs are pinned, not just counted — a renamed path with the
+     * count intact is exactly the change a bare assertCount() waves through, and every one
+     * of these is a URL a frontend has already been handed.
+     *
+     * There is no GET /system/backups/{id} and no download: the dump lands on the
+     * `local` disk, which is not web-reachable (Phase 3 spec §2.6). POST /accountant/tasks
+     * was absent for three phases for a reason that expired — v4 makes the accountant a
+     * sender (Phase 4 spec §2.1) — and it arrives with Task 5.
      *
      * If this fails, run `php artisan route:list --path=accountant`, and change
      * the lists only when the new routes are ones you meant to add.
      */
-    public function test_the_accountant_route_surface_is_fifty_four_routes(): void
+    public function test_the_accountant_route_surface_is_fifty_eight_routes(): void
     {
-        $expected = array_merge(self::PHASE_1_ROUTES, self::PHASE_2_ROUTES, self::PHASE_3_ROUTES);
+        $expected = array_merge(
+            self::PHASE_1_ROUTES, self::PHASE_2_ROUTES, self::PHASE_3_ROUTES, self::PHASE_4_ROUTES
+        );
         sort($expected);
 
         $uris = $this->accountantRoutes()
@@ -136,7 +155,7 @@ class AccountantRouteCoverageTest extends TestCase
             ->all();
 
         $this->assertSame($expected, $uris, "accountant route surface changed:\n".implode("\n", $uris));
-        $this->assertCount(54, $uris);
+        $this->assertCount(58, $uris);
     }
 
     /**

@@ -343,6 +343,10 @@ class AccountantSchemaTest extends TestCase
         $this->assertSame([
             'damage', 'loss', 'correction', 'reconciliation',
             'shipment_out', 'shipment_in', 'student_claim', 'student_return',
+            // Phase 4: a counter dispense is its own movement type. Its recipient may be a
+            // teacher or an administrator, so recording it as a student claim would put a
+            // student's name on a row that never involved one.
+            'dispense', 'dispense_return',
         ], InventoryAdjustmentType::values());
 
         // The dispatch fee is booked through the same treasury as everything else, so the

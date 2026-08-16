@@ -17,6 +17,12 @@ enum TreasuryCategory: string
     // dispatched. main_treasury_logs.category is a plain nullable string with no DB
     // constraint, so adding a case here is a code-only change.
     case SHIPPING = 'shipping';
+    // What a counter sale of stock puts in the drawer (spec §2.4). Added for the same
+    // reason SHIPPING was: the voucher goes through TreasuryService::record() like every
+    // other movement, and a category it can be reported under has to exist or the receipt
+    // lands as uncategorised free text. main_treasury_logs.category is a plain nullable
+    // string with no DB constraint, so this is a code-only change.
+    case INVENTORY_SALE = 'inventory_sale';
 
     public static function values(): array
     {
