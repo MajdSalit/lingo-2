@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\Accountant\BootstrapController;
 use App\Http\Controllers\Api\Accountant\CertificateController;
 use App\Http\Controllers\Api\Accountant\CourseController as AccountantCourseController;
+use App\Http\Controllers\Api\Accountant\DashboardController;
 use App\Http\Controllers\Api\Accountant\ExchangeRateController;
 use App\Http\Controllers\Api\Accountant\FinancialReportController;
 use App\Http\Controllers\Api\Accountant\InventoryController;
@@ -354,6 +355,27 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::put('/notifications/{id}/read', [StaffFeedController::class, 'markNotificationRead']);
         Route::post('/notifications', [StaffFeedController::class, 'storeNotification']);
         Route::post('/tasks', [StaffFeedController::class, 'storeTask']);
+
+        // The landing page (phase 4, spec §2.8-2.9, endpoints 25-27). Both reads are the
+        // caller's own branch; the feed is additionally the caller's own EMPLOYEE, because
+        // what it hides is hidden per person.
+        //
+        // The DELETE deletes nothing. `audit_logs` is append-only by design (Phase 3
+        // §2.3) and letting a dashboard erase the audit trail would be the worst change
+        // in this project — so the contract's verb is honoured at the URL and what it
+        // removes is a row in `dashboard_activity_dismissals`, which hides the line from
+        // one accountant's feed and from nobody else's. The line stays, and
+        // GET /system/audit-logs above keeps serving it to everyone including them.
+        //
+        // ⚠️ Both read SHAPES are inferred, not contracted: the v4 descriptions say
+        // AccDashboardContainer.jsx was never supplied and the shapes were read off the
+        // View's props (spec §2.9). Expect these two to be reshaped.
+        //
+        // '/dashboard/activities/{id}' cannot collide with '/dashboard/activities': that
+        // one is a GET and carries no further segment.
+        Route::get('/dashboard/overview', [DashboardController::class, 'overview']);
+        Route::get('/dashboard/activities', [DashboardController::class, 'activities']);
+        Route::delete('/dashboard/activities/{id}', [DashboardController::class, 'destroyActivity']);
     });
 
 });

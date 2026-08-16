@@ -136,6 +136,13 @@ class AccountantRouteCoverageTest extends TestCase
      * the phase. Recorded rather than papered over — inventing a seventh URL to make the
      * total match would ship a path no contract asks for.
      *
+     * Task 6 closed the phase with the dashboard's three. The DELETE is the one route on
+     * this list whose verb does not describe what it does: it writes a
+     * `dashboard_activity_dismissals` row and never touches `audit_logs`, which is
+     * append-only by design (spec §2.8). It is listed here rather than trusted to a
+     * comment in the route file because a future refactor pointing it at a destroy()
+     * that really destroys would still pass every other assertion in this suite.
+     *
      * @var array<int, string>
      */
     private const PHASE_4_ROUTES = [
@@ -162,12 +169,15 @@ class AccountantRouteCoverageTest extends TestCase
         'GET|HEAD api/accountant/reports/financial/revenue-sources',
         'GET|HEAD api/accountant/reports/financial/monthly-breakdown',
         'POST api/accountant/shipments/receipts/confirm',
+        'GET|HEAD api/accountant/dashboard/overview',
+        'GET|HEAD api/accountant/dashboard/activities',
+        'DELETE api/accountant/dashboard/activities/{id}',
     ];
 
     /**
-     * 77 routes: Phase 1's 32, the inventory phase's 13, Phase 3's nine, and the
-     * twenty-three Phase 4 has landed so far. **80** is where this phase ends, not the
-     * plan's 81 — see PHASE_4_ROUTES for why one of its 27 endpoints is not a route. The
+     * 80 routes: Phase 1's 32, the inventory phase's 13, Phase 3's nine, and Phase 4's
+     * twenty-six. **80 is the final number**, not the plan's 81 — see PHASE_4_ROUTES for
+     * why one of its 27 endpoints is not a route. The
      * URIs are pinned, not just counted — a renamed path with the
      * count intact is exactly the change a bare assertCount() waves through, and every one
      * of these is a URL a frontend has already been handed.
@@ -177,10 +187,13 @@ class AccountantRouteCoverageTest extends TestCase
      * was absent for three phases for a reason that expired — v4 makes the accountant a
      * sender (Phase 4 spec §2.1) — and it arrived with Task 5.
      *
+     * There is no POST or PUT under /dashboard: the only thing the accountant writes
+     * there is a dismissal, and its route is the DELETE (spec §2.8).
+     *
      * If this fails, run `php artisan route:list --path=accountant`, and change
      * the lists only when the new routes are ones you meant to add.
      */
-    public function test_the_accountant_route_surface_is_seventy_seven_routes(): void
+    public function test_the_accountant_route_surface_is_eighty_routes(): void
     {
         $expected = array_merge(
             self::PHASE_1_ROUTES, self::PHASE_2_ROUTES, self::PHASE_3_ROUTES, self::PHASE_4_ROUTES
@@ -194,7 +207,7 @@ class AccountantRouteCoverageTest extends TestCase
             ->all();
 
         $this->assertSame($expected, $uris, "accountant route surface changed:\n".implode("\n", $uris));
-        $this->assertCount(77, $uris);
+        $this->assertCount(80, $uris);
     }
 
     /**

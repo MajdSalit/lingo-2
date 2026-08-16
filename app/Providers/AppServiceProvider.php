@@ -6,6 +6,8 @@ use App\Decorators\Accountant\AccountantPayrollService\CachedAccountantPayrollSe
 use App\Decorators\Accountant\AccountantPayrollService\LoggedAccountantPayrollService;
 use App\Decorators\Accountant\CourseBatchService\CachedCourseBatchService;
 use App\Decorators\Accountant\CourseBatchService\LoggedCourseBatchService;
+use App\Decorators\Accountant\DashboardService\CachedDashboardService;
+use App\Decorators\Accountant\DashboardService\LoggedDashboardService;
 use App\Decorators\Accountant\ExchangeRateService\CachedExchangeRateService;
 use App\Decorators\Accountant\ExchangeRateService\LoggedExchangeRateService;
 use App\Decorators\Accountant\FinancialReportService\CachedFinancialReportService;
@@ -56,6 +58,7 @@ use App\Decorators\Student\StudentToolsService\CachedStudentToolsService;
 use App\Decorators\Student\StudentToolsService\LoggedStudentToolsService;
 use App\Interfaces\Accountant\AccountantPayrollServiceInterface;
 use App\Interfaces\Accountant\CourseBatchServiceInterface;
+use App\Interfaces\Accountant\DashboardServiceInterface;
 use App\Interfaces\Accountant\ExchangeRateServiceInterface;
 use App\Interfaces\Accountant\FinancialReportServiceInterface;
 use App\Interfaces\Accountant\InventoryServiceInterface;
@@ -94,6 +97,7 @@ use App\Listeners\SendEmailOtpNotification;
 use App\Notifications\SendWhatsAppOtpNotification;
 use App\Services\Accountant\AccountantPayrollService;
 use App\Services\Accountant\CourseBatchService;
+use App\Services\Accountant\DashboardService;
 use App\Services\Accountant\ExchangeRateService;
 use App\Services\Accountant\FinancialReportService;
 use App\Services\Accountant\InventoryService;
@@ -388,6 +392,23 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(StaffFeedServiceInterface::class, function ($app) {
             return new LoggedStaffFeedService(
                 new CachedStaffFeedService($app->make(StaffFeedService::class))
+            );
+        });
+
+        // The accountant's landing page (phase 4, spec §2.8-2.9). Its own
+        // `dashboard_version` counter, bumped by exactly one write: a dismissal.
+        //
+        // The base service has no dependencies at all, and that is the design rather than
+        // an omission. It READS audit_logs, the treasury log, the enrolments and the
+        // fines — every one of them through its own models — and the only table it WRITES
+        // is `dashboard_activity_dismissals`. It holds no reference to AuditLogger,
+        // because a dismissal is not an audited act (AuditAction declares nine new cases
+        // this phase and this is not one), and no reference to anything that could reach
+        // audit_logs' delete path, because there is no such path and this endpoint is
+        // precisely the one that must never acquire one (spec §2.8).
+        $this->app->bind(DashboardServiceInterface::class, function ($app) {
+            return new LoggedDashboardService(
+                new CachedDashboardService($app->make(DashboardService::class))
             );
         });
     }
