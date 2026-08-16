@@ -32,6 +32,9 @@ class StaffNotificationResource extends JsonResource
             // because the two types point at different tables.
             'entity_name' => $this->entity_name,
             'entity_id' => $this->entity_id,
+            // Free text naming the job this was addressed to, null on every notification
+            // the system generates for itself — those are branch-wide (spec §3.1).
+            'target_role' => $this->target_role,
             'is_read' => $this->read_at !== null,
             'read_at' => $this->read_at?->toDateTimeString(),
             'created_at' => $this->created_at?->toDateTimeString(),

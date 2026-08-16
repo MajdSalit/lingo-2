@@ -3,9 +3,11 @@
 namespace App\Http\Controllers\Api\Accountant;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Accountant\ConfirmShipmentReceiptRequest;
 use App\Http\Requests\Accountant\IndexShipmentsRequest;
 use App\Http\Requests\Accountant\StoreShipmentRequest;
 use App\Http\Requests\Accountant\UpdateShipmentStatusRequest;
+use App\Http\Resources\Accountant\ShipmentReceiptConfirmationResource;
 use App\Http\Resources\Accountant\ShipmentResource;
 use App\Interfaces\Accountant\ShipmentServiceInterface;
 use Illuminate\Http\JsonResponse;
@@ -98,6 +100,31 @@ class ShipmentController extends Controller
             )),
             'Shipment status updated successfully.'
         );
+    }
+
+    /**
+     * The receiving branch confirms a waybill by its TRACKING NUMBER (endpoint 24).
+     *
+     * Separate from updateStatus() above and not a substitute for it: this records an
+     * assertion and leaves the shipment's status alone (spec §2.10), so the sender's
+     * ladder move and the receiver's confirmation stay two records that can be
+     * reconciled rather than one overwriting the other.
+     */
+    public function confirmReceipt(ConfirmShipmentReceiptRequest $request): JsonResponse
+    {
+        if (! $branchId = $this->branchId($request)) {
+            return $this->noBranchResponse();
+        }
+
+        return response()->json([
+            'status' => true,
+            'message' => 'Shipment receipt confirmed successfully.',
+            'data' => new ShipmentReceiptConfirmationResource(
+                $this->shipmentService->confirmReceipt(
+                    $request->validated(), $branchId, $request->user()->employee->id
+                )
+            ),
+        ], 201);
     }
 
     /** The resource is built by the caller so no model type reaches this controller. */

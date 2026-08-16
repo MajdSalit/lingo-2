@@ -15,6 +15,7 @@ use App\Models\Branch;
 use App\Models\InventoryItem;
 use App\Models\Shipment;
 use App\Models\ShipmentItem;
+use App\Models\ShipmentReceiptConfirmation;
 use App\Services\AuditLogger;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
@@ -247,7 +248,88 @@ class ShipmentService implements ShipmentServiceInterface
         });
     }
 
+    /**
+     * {@inheritDoc}
+     */
+    #[Override]
+    public function confirmReceipt(array $data, int $branchId, int $employeeId): ShipmentReceiptConfirmation
+    {
+        $trackingNo = trim((string) ($data['trackingNo'] ?? ''));
+
+        if ($trackingNo === '') {
+            // The whole row is keyed on this number; a confirmation without one asserts
+            // nothing anybody could ever reconcile.
+            throw ValidationException::withMessages([
+                'trackingNo' => 'A receipt confirmation must carry the tracking number off the waybill.',
+            ]);
+        }
+
+        $shipment = $this->resolveByTrackingNo($trackingNo, $branchId);
+
+        return DB::transaction(function () use ($data, $trackingNo, $shipment, $branchId, $employeeId) {
+            $confirmation = ShipmentReceiptConfirmation::create([
+                // Rewritten from the row id two lines down, inside the same transaction,
+                // the way create() mints a shipment code — `code` is unique and NOT NULL
+                // but the contract's value does not exist until the insert has run.
+                'code' => 'SHPCNF-'.Str::uuid(),
+                'tracking_no' => $trackingNo,
+                // Null when the number matched nothing. NOT an error: the paper beats
+                // the row often enough that refusing would send the clerk away with
+                // nothing recorded (spec §2.10).
+                'shipment_id' => $shipment?->id,
+                // The CONFIRMING branch — the receiving end, never the body's.
+                'branch_id' => $branchId,
+                // As typed, because it may name a destination with no branch row here.
+                'destination_branch' => $data['destinationBranch'] ?? null,
+                'carrier' => $data['carrier'] ?? null,
+                'notes' => $data['notes'] ?? null,
+                'confirmed_by' => $employeeId,
+            ]);
+
+            $confirmation->update(['code' => 'SHPCNF-'.$confirmation->id]);
+
+            // Nothing on the shipment is written. The ladder move stays the target
+            // branch's explicit act (spec §2.10), so this is a second record to
+            // reconcile, not an overwrite of the first.
+            $this->audit->record(
+                AuditAction::CONFIRM_SHIPMENT_RECEIPT->value,
+                'ShipmentReceiptConfirmations',
+                (string) $confirmation->id,
+                [
+                    'branch_id' => $branchId,
+                    'tracking_no' => $trackingNo,
+                    // Worth recording as null: an unmatched number is the case somebody
+                    // will later have to go and reconcile by hand.
+                    'shipment_id' => $confirmation->shipment_id,
+                    'confirmed_by' => $employeeId,
+                ],
+            );
+
+            return $confirmation->load('shipment');
+        });
+    }
+
     // ---- internals ---------------------------------------------------------------------
+
+    /**
+     * The shipment a typed tracking number names, or null.
+     *
+     * `tracking_no` is nullable free text on `shipments` and carries no unique index — a
+     * multi-leg transfer can reuse a carrier's number, and so can a clerk who mistypes
+     * one. The one addressed TO the confirming branch wins, because that is the leg
+     * whose arrival is being asserted; otherwise the most recent, which is the one a
+     * number still in circulation belongs to.
+     */
+    private function resolveByTrackingNo(string $trackingNo, int $branchId): ?Shipment
+    {
+        return Shipment::where('tracking_no', $trackingNo)
+            // Ordered, not filtered: a number matching only another branch's leg still
+            // resolves, so the confirmation names the shipment it is about instead of
+            // being filed as unmatched for a row that plainly exists.
+            ->orderByRaw('CASE WHEN target_branch_id = ? THEN 0 ELSE 1 END', [$branchId])
+            ->latest('id')
+            ->first();
+    }
 
     /**
      * The carrier's fee, as one expense voucher at the SOURCE branch (spec §2.5).

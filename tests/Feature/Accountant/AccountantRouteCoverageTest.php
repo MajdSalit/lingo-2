@@ -128,6 +128,14 @@ class AccountantRouteCoverageTest extends TestCase
      * described by the contract as the manager's, and none of them is role-gated: this
      * API still has no authorization layer (spec §6).
      *
+     * Task 5 added SIX routes for its SEVEN endpoints, and the difference is not an
+     * omission. Spec §4's endpoint 22 is `GET /tasks?direction=sent` — a query parameter
+     * on the `GET /tasks` already listed under PHASE_3_ROUTES, not a route of its own.
+     * The plan's arithmetic counted it as new (71 -> 78, and 54 + 27 = 81 overall), so
+     * the real surface is one lower at every remaining step: 77 here, 80 at the end of
+     * the phase. Recorded rather than papered over — inventing a seventh URL to make the
+     * total match would ship a path no contract asks for.
+     *
      * @var array<int, string>
      */
     private const PHASE_4_ROUTES = [
@@ -148,24 +156,31 @@ class AccountantRouteCoverageTest extends TestCase
         'PUT api/accountant/payroll/consolidated/{period}/funds-transfer/confirm',
         'PUT api/accountant/payroll/records/{id}',
         'POST api/accountant/payroll/records/{id}/pay',
+        'PUT api/accountant/notifications/{id}/read',
+        'POST api/accountant/notifications',
+        'POST api/accountant/tasks',
+        'GET|HEAD api/accountant/reports/financial/revenue-sources',
+        'GET|HEAD api/accountant/reports/financial/monthly-breakdown',
+        'POST api/accountant/shipments/receipts/confirm',
     ];
 
     /**
-     * 71 routes: Phase 1's 32, the inventory phase's 13, Phase 3's nine, and the
-     * seventeen Phase 4 has landed so far. 81 is where this phase ends, so the number
-     * moves once per task until then. The URIs are pinned, not just counted — a renamed path with the
+     * 77 routes: Phase 1's 32, the inventory phase's 13, Phase 3's nine, and the
+     * twenty-three Phase 4 has landed so far. **80** is where this phase ends, not the
+     * plan's 81 — see PHASE_4_ROUTES for why one of its 27 endpoints is not a route. The
+     * URIs are pinned, not just counted — a renamed path with the
      * count intact is exactly the change a bare assertCount() waves through, and every one
      * of these is a URL a frontend has already been handed.
      *
      * There is no GET /system/backups/{id} and no download: the dump lands on the
      * `local` disk, which is not web-reachable (Phase 3 spec §2.6). POST /accountant/tasks
      * was absent for three phases for a reason that expired — v4 makes the accountant a
-     * sender (Phase 4 spec §2.1) — and it arrives with Task 5.
+     * sender (Phase 4 spec §2.1) — and it arrived with Task 5.
      *
      * If this fails, run `php artisan route:list --path=accountant`, and change
      * the lists only when the new routes are ones you meant to add.
      */
-    public function test_the_accountant_route_surface_is_seventy_one_routes(): void
+    public function test_the_accountant_route_surface_is_seventy_seven_routes(): void
     {
         $expected = array_merge(
             self::PHASE_1_ROUTES, self::PHASE_2_ROUTES, self::PHASE_3_ROUTES, self::PHASE_4_ROUTES
@@ -179,7 +194,7 @@ class AccountantRouteCoverageTest extends TestCase
             ->all();
 
         $this->assertSame($expected, $uris, "accountant route surface changed:\n".implode("\n", $uris));
-        $this->assertCount(71, $uris);
+        $this->assertCount(77, $uris);
     }
 
     /**

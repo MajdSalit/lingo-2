@@ -50,6 +50,11 @@ class StaffTaskResource extends JsonResource
             // awaiting triage — see the migration.
             'assignee_employee_id' => $this->assignee_employee_id,
             'assignee_name' => $this->personName($this->assignee),
+            // What the sender actually TYPED, kept beside the id this API resolved it to
+            // (spec §3.1). They can disagree — a recipient with no `employees` row leaves
+            // the id null and the name intact — and the pair is the record of that.
+            'recipient_name' => $this->recipient_name,
+            'recipient_role' => $this->recipient_role,
             'due_date' => $this->due_date?->toDateString(),
             // The model casts both columns to enums; the contract sends the strings.
             'priority' => $this->priority instanceof TaskPriority ? $this->priority->value : $this->priority,

@@ -526,7 +526,7 @@ class AccountantSchemaTest extends TestCase
         $this->assertSame(['active', 'completed', 'cancelled'], BatchStatus::values());
         $this->assertSame(['pending', 'in_progress', 'completed'], TaskStatus::values());
         $this->assertSame(['low', 'medium', 'high'], TaskPriority::values());
-        $this->assertSame(['low_stock', 'unpaid_student'], StaffNotificationType::values());
+        $this->assertSame(['low_stock', 'unpaid_student', 'announcement'], StaffNotificationType::values());
         $this->assertSame(['pending', 'completed', 'failed'], BackupStatus::values());
 
         // The audit trail's covered set is fixed by spec §2.3 and cast on the model, so a

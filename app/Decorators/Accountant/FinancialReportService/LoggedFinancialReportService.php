@@ -35,6 +35,16 @@ class LoggedFinancialReportService implements FinancialReportServiceInterface
         }
     }
 
+    public function revenueSources(int $branchId, string $start, string $end): array
+    {
+        return $this->innerService->revenueSources($branchId, $start, $end);
+    }
+
+    public function monthlyBreakdown(int $branchId, int $months): array
+    {
+        return $this->innerService->monthlyBreakdown($branchId, $months);
+    }
+
     public function export(array $data): array
     {
         Log::info("[FinancialReportService] Export requested: {$data['report_type']} as {$data['file_format']}");

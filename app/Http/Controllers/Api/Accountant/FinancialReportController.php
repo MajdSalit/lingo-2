@@ -48,6 +48,55 @@ class FinancialReportController extends Controller
         ], 200);
     }
 
+    /**
+     * Where the branch's income came from over a window (endpoint 19). The caller's own
+     * branch, like the summary above it — this is that branch's drawer.
+     */
+    public function revenueSources(Request $request): JsonResponse
+    {
+        if (! $branchId = $request->user()->employee?->branch_id) {
+            return response()->json([
+                'status' => false,
+                'message' => 'Unauthorized. Your account is not linked to a branch.',
+            ], 403);
+        }
+
+        [$start, $end] = $this->window($request);
+
+        return response()->json([
+            'status' => true,
+            'message' => 'Revenue sources retrieved successfully.',
+            'data' => $this->reportService->revenueSources($branchId, $start, $end),
+        ], 200);
+    }
+
+    /**
+     * Income and expenses month by month, oldest first, ending on the current partial
+     * month (endpoint 20).
+     */
+    public function monthlyBreakdown(Request $request): JsonResponse
+    {
+        if (! $branchId = $request->user()->employee?->branch_id) {
+            return response()->json([
+                'status' => false,
+                'message' => 'Unauthorized. Your account is not linked to a branch.',
+            ], 403);
+        }
+
+        // Validated rather than clamped silently: `months` reaches a cache key, and a
+        // caller sending junk deserves a 422 rather than a chart of a length they did not
+        // ask for. The service clamps as well, because it is also called directly.
+        $request->validate([
+            'months' => ['nullable', 'integer', 'min:1', 'max:24'],
+        ]);
+
+        return response()->json([
+            'status' => true,
+            'message' => 'Monthly breakdown retrieved successfully.',
+            'data' => $this->reportService->monthlyBreakdown($branchId, $request->integer('months', 6)),
+        ], 200);
+    }
+
     public function export(ExportReportRequest $request): JsonResponse
     {
         return response()->json([

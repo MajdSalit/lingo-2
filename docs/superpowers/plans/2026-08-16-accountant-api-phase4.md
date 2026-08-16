@@ -2,8 +2,8 @@
 
 **Design:** [Phase 4 spec](../specs/2026-08-16-accountant-api-phase4-gap-analysis-design.md)
 **Branch:** `feature/accountant-api`
-**Scope:** 27 endpoints (54 → **81** routes), 5 new tables, 4 new columns, 2 new services,
-7 extended.
+**Scope:** 27 endpoints (54 → **80** routes — endpoint 22 is a query parameter on an
+existing route, not a new one), 5 new tables, 4 new columns, 2 new services, 7 extended.
 
 **Unit tests are skipped this phase by owner instruction.** Route-coverage and schema
 assertions are still written, and the full suite still runs on both drivers after every task.
@@ -147,7 +147,8 @@ Bumps `payroll_period_version` + `treasury_version`. Emits `APPROVE_PAYROLL`,
 - `ShipmentService::confirmReceipt()` — §2.10. Resolves `tracking_no` to a shipment when it
   matches, stores the free text when it does not, and **does not** flip the shipment status.
 
-Emits `CREATE_TASK`, `SEND_NOTIFICATION`, `CONFIRM_SHIPMENT_RECEIPT`. Route count → **78**.
+Emits `CREATE_TASK`, `SEND_NOTIFICATION`, `CONFIRM_SHIPMENT_RECEIPT`. Route count → **77**
+(six new routes: `direction=sent` is a query parameter on the existing `GET /tasks`).
 
 ---
 
@@ -164,7 +165,7 @@ resources, routes.
 - `dismissActivity(int $auditLogId, int $employeeId)` — inserts a
   `dashboard_activity_dismissals` row. **Never deletes an audit line** (§2.8).
 
-Route count → **81** (final).
+Route count → **80** (final).
 
 ---
 
@@ -190,8 +191,8 @@ Route count → **81** (final).
 
 1. `AccountantSchemaTest` — the 5 new tables, the 4 new columns, and the composite unique on
    `payroll_periods` asserted **behaviourally** (insert the duplicate, require the refusal).
-2. `AccountantRouteCoverageTest` — `PHASE_4_ROUTES` (27), total **81**, `NOT_YET_DECORATED`
-   empty.
+2. `AccountantRouteCoverageTest` — `PHASE_4_ROUTES` (**26** URIs for 27 endpoints), total
+   **80**, `NOT_YET_DECORATED` empty.
 3. Regenerate the Postman collection **with the two-step form** — redirecting straight into
    the file truncates it on the host before the container reads it and destroys it:
    ```

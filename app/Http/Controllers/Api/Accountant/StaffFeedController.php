@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Api\Accountant;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Accountant\IndexStaffTasksRequest;
+use App\Http\Requests\Accountant\StoreStaffNotificationRequest;
+use App\Http\Requests\Accountant\StoreStaffTaskRequest;
 use App\Http\Requests\Accountant\UpdateStaffTaskStatusRequest;
 use App\Http\Resources\Accountant\StaffNotificationResource;
 use App\Http\Resources\Accountant\StaffTaskResource;
@@ -17,10 +19,10 @@ use Illuminate\Pagination\LengthAwarePaginator;
  * The accountant's inbox: the generated notification feed and the tasks somebody else
  * assigned them (endpoints 5-7 of the system folder).
  *
- * **There is no store action, deliberately** (spec §2.5): the contract has no
- * `POST /tasks` — tasks originate in another role's API — and `staff_notifications` is
- * written by StaffNotifier from inside the operations that detect the condition, never
- * through an endpoint.
+ * **Phase 4 gave the inbox a write side** (spec §2.1): v4 makes the accountant a sender,
+ * so `POST /tasks` and `POST /notifications` exist now, and `PUT /notifications/{id}/read`
+ * performs the write `read_at` was built for in Phase 3. The two GENERATED notification
+ * types are still StaffNotifier's, written from inside the operations that detect them.
  *
  * Same shape as SystemController: the interface is constructor-injected, the caller's
  * branch is derived once, and an account with no employee record is turned away with 403
@@ -69,10 +71,14 @@ class StaffFeedController extends Controller
             return $this->noBranchResponse();
         }
 
+        // The employee id is passed for `direction=sent`, which filters by sender rather
+        // than by branch (spec §2.1). Absent direction still means the branch's inbox —
+        // three phases of clients depend on that default.
         $page = $this->staffFeedService->tasks(
-            $request->only('status'),
+            $request->only(['status', 'direction']),
             $branchId,
-            $request->integer('per_page', 15)
+            $request->integer('per_page', 15),
+            $request->user()->employee?->id
         );
 
         return $this->page(
@@ -95,6 +101,55 @@ class StaffFeedController extends Controller
                 $this->staffFeedService->updateTaskStatus($id, $request->validated('status'), $branchId)
             ),
         ], 200);
+    }
+
+    public function markNotificationRead(Request $request, int $id): JsonResponse
+    {
+        if (! $branchId = $this->branchId($request)) {
+            return $this->noBranchResponse();
+        }
+
+        return response()->json([
+            'status' => true,
+            'message' => 'Notification marked as read.',
+            'data' => new StaffNotificationResource(
+                $this->staffFeedService->markNotificationRead($id, $branchId)
+            ),
+        ], 200);
+    }
+
+    public function storeNotification(StoreStaffNotificationRequest $request): JsonResponse
+    {
+        if (! $branchId = $this->branchId($request)) {
+            return $this->noBranchResponse();
+        }
+
+        return response()->json([
+            'status' => true,
+            'message' => 'Notification sent successfully.',
+            'data' => new StaffNotificationResource(
+                $this->staffFeedService->createNotification(
+                    $request->validated(), $branchId, $request->user()->employee->id
+                )
+            ),
+        ], 201);
+    }
+
+    public function storeTask(StoreStaffTaskRequest $request): JsonResponse
+    {
+        if (! $branchId = $this->branchId($request)) {
+            return $this->noBranchResponse();
+        }
+
+        return response()->json([
+            'status' => true,
+            'message' => 'Task created successfully.',
+            'data' => new StaffTaskResource(
+                $this->staffFeedService->createTask(
+                    $request->validated(), $branchId, $request->user()->employee->id
+                )
+            ),
+        ], 201);
     }
 
     /**

@@ -124,6 +124,104 @@ class FinancialReportService implements FinancialReportServiceInterface
     }
 
     #[Override]
+    public function revenueSources(int $branchId, string $start, string $end): array
+    {
+        $rows = MainTreasuryLog::withoutGlobalScope('branch')
+            ->where('branch_id', $branchId)
+            ->where('transaction_type', TreasuryLogType::INCOME->value)
+            // window() returns Carbons, start-of-day to END-of-day, so the closing day is
+            // in the window. Never plain date strings — rule 2 in this file's header.
+            ->whereBetween('created_at', $this->window($start, $end))
+            // COALESCE, not SUM alone: a category with rows summing to NULL cannot happen
+            // today, but the cast below would turn one into 0.0 silently either way, and
+            // the percentage divides by this.
+            ->selectRaw('category, COALESCE(SUM(amount), 0) as total')
+            ->groupBy('category')
+            ->get();
+
+        $total = (float) $rows->sum(fn ($row) => (float) $row->total);
+
+        $sources = $rows
+            ->map(fn ($row) => [
+                // Manual vouchers carry free text the accountant typed and may carry
+                // nothing at all; the column is nullable. Reported under one visible
+                // bucket rather than as a null key nothing on the client can render.
+                'category' => $row->category ?? 'uncategorised',
+                'total_syp_new' => (float) $row->total,
+                // Two decimals because this is a display figure; the amounts above are
+                // the authority. Guarded against a window with no income at all — a
+                // branch that took nothing must report zeroes, not a division by zero.
+                'percentage' => $total > 0 ? round(((float) $row->total / $total) * 100, 2) : 0.0,
+            ])
+            // Ordered in PHP rather than by the driver: `total` is an aggregate alias and
+            // ordering by it is portable, but ties would then fall in whatever order the
+            // engine chose, differing between MySQL and SQLite. Sorted by amount and then
+            // by name, the answer is the same on both.
+            ->sortBy([['total_syp_new', 'desc'], ['category', 'asc']])
+            ->values()
+            ->all();
+
+        return [
+            'period' => ['start_date' => $start, 'end_date' => $end],
+            'total_revenue_syp_new' => $total,
+            'sources' => $sources,
+        ];
+    }
+
+    #[Override]
+    public function monthlyBreakdown(int $branchId, int $months): array
+    {
+        // At least one month, and capped: the value reaches a cache key and every extra
+        // month is another pair of aggregates.
+        $months = max(1, min($months, 24));
+
+        $breakdown = [];
+
+        // The current month is the LAST entry and is deliberately partial — the chart
+        // this feeds shows the month in progress next to the ones that closed.
+        $cursor = now()->startOfMonth()->subMonths($months - 1);
+
+        for ($i = 0; $i < $months; $i++) {
+            $start = $cursor->copy()->startOfMonth();
+            $end = $cursor->copy()->endOfMonth();
+
+            $row = MainTreasuryLog::withoutGlobalScope('branch')
+                ->where('branch_id', $branchId)
+                // >= start, <= end on a datetime column, never whereBetween against the
+                // month's date strings: the end would bind at midnight and the closing
+                // day's takings would fall out of the month entirely. endOfMonth() is
+                // 23:59:59 on the last day, which is the last instant the column holds.
+                ->where('created_at', '>=', $start)
+                ->where('created_at', '<=', $end)
+                // One pass per month rather than two: CASE WHEN is standard SQL and
+                // compiles on MySQL and SQLite alike.
+                ->selectRaw('COALESCE(SUM(CASE WHEN transaction_type = ? THEN amount ELSE 0 END), 0) as revenue',
+                    [TreasuryLogType::INCOME->value])
+                ->selectRaw('COALESCE(SUM(CASE WHEN transaction_type = ? THEN amount ELSE 0 END), 0) as expenses',
+                    [TreasuryLogType::EXPENSE->value])
+                ->first();
+
+            $revenue = (float) ($row->revenue ?? 0);
+            $expenses = (float) ($row->expenses ?? 0);
+
+            $breakdown[] = [
+                // 'Aug-2026', the project's M-Y form — the same string the payroll routes
+                // take, so a client can hand one straight back.
+                'month' => $start->format('M-Y'),
+                'year' => (int) $start->year,
+                'month_number' => (int) $start->month,
+                'total_revenue_syp_new' => $revenue,
+                'total_expenses_syp_new' => $expenses,
+                'net_profit_syp_new' => $revenue - $expenses,
+            ];
+
+            $cursor->addMonth();
+        }
+
+        return $breakdown;
+    }
+
+    #[Override]
     public function export(array $data): array
     {
         // ===================================================================

@@ -3,6 +3,7 @@
 namespace App\Decorators\Accountant\StaffFeedService;
 
 use App\Interfaces\Accountant\StaffFeedServiceInterface;
+use App\Models\StaffNotification;
 use App\Models\StaffTask;
 use App\Services\Accountant\StaffNotifier;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -63,7 +64,7 @@ class CachedStaffFeedService implements StaffFeedServiceInterface
         );
     }
 
-    public function tasks(array $filters, int $branchId, int $perPage = 15): LengthAwarePaginator
+    public function tasks(array $filters, int $branchId, int $perPage = 15, ?int $employeeId = null): LengthAwarePaginator
     {
         $version = Cache::get(StaffNotifier::VERSION_KEY, 1);
         $page = request()->integer('page', 1);
@@ -75,10 +76,21 @@ class CachedStaffFeedService implements StaffFeedServiceInterface
         // interpolated into a key is a caller-controlled Redis key of any length.
         $status = empty($filters['status']) ? 'all' : (string) $filters['status'];
 
+        // Normalised the same way the service normalises it — anything that is not
+        // exactly `sent` is the incoming inbox — so an absent direction and one sent as
+        // `?direction=` ask the same question and share the entry Phase 3 already filled.
+        $direction = ($filters['direction'] ?? null) === 'sent' ? 'sent' : 'incoming';
+
+        // The SENT list is keyed on the employee, not on the branch: it is filtered by
+        // sender and nothing else, so two colleagues at one branch asking for their own
+        // sent items are asking different questions. Keying it on the branch would serve
+        // one accountant the other's outbox — Phase 1's cross-branch leak, one scope in.
+        $scope = $direction === 'sent' ? 'sent_'.($employeeId ?? 'none') : 'incoming_'.$branchId;
+
         return Cache::remember(
-            "staff_feed_v{$version}_{$branchId}_tasks_{$status}_page_{$page}_{$perPage}",
+            "staff_feed_v{$version}_{$scope}_tasks_{$status}_page_{$page}_{$perPage}",
             3600,
-            fn () => $this->innerService->tasks($filters, $branchId, $perPage)
+            fn () => $this->innerService->tasks($filters, $branchId, $perPage, $employeeId)
         );
     }
 
@@ -87,6 +99,35 @@ class CachedStaffFeedService implements StaffFeedServiceInterface
         $result = $this->innerService->updateTaskStatus($id, $status, $branchId);
         // The task list is filtered by status, so one tick moves the row between two
         // cached pages — and the unfiltered page shows the new status too.
+        $this->bump();
+
+        return $result;
+    }
+
+    public function markNotificationRead(int $id, int $branchId): StaffNotification
+    {
+        $result = $this->innerService->markNotificationRead($id, $branchId);
+        // The feed sorts unread first, so one read moves the row down the list and every
+        // cached page of it is now wrong from that row onwards.
+        $this->bump();
+
+        return $result;
+    }
+
+    public function createNotification(array $data, int $branchId, int $employeeId): StaffNotification
+    {
+        $result = $this->innerService->createNotification($data, $branchId, $employeeId);
+        $this->bump();
+
+        return $result;
+    }
+
+    public function createTask(array $data, int $branchId, int $employeeId): StaffTask
+    {
+        $result = $this->innerService->createTask($data, $branchId, $employeeId);
+        // Both lists at once: the new task is at the top of the recipient branch's
+        // incoming page and at the top of the sender's own sent page, and one counter
+        // covers the pair (spec §5).
         $this->bump();
 
         return $result;

@@ -288,6 +288,18 @@ class FinancialReportServiceTest extends TestCase
                     return [];
                 }
 
+                // Present only because the interface declares them: an interface method
+                // with no implementation here is a FATAL, not a failing test.
+                public function revenueSources(int $branchId, string $start, string $end): array
+                {
+                    return [];
+                }
+
+                public function monthlyBreakdown(int $branchId, int $months): array
+                {
+                    return [];
+                }
+
                 public function export(array $data): array
                 {
                     return [];

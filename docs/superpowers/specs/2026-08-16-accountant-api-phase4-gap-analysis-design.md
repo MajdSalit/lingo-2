@@ -5,8 +5,13 @@
 **Predecessors:** [Phase 1](2026-08-13-accountant-role-api-phase1-design.md) · [Phase 2](2026-08-15-accountant-api-phase2-inventory-shipping-design.md) · [Phase 3](2026-08-15-accountant-api-phase3-courses-system-design.md)
 **Status:** approved design, pending implementation plan
 
-**54 → 81 routes.** Every endpoint is Accountant-role and follows the established
-folder, decorator and branch-scoping conventions.
+**54 → 80 routes.** Every endpoint is Accountant-role and follows the established folder,
+decorator and branch-scoping conventions.
+
+**27 endpoints but 26 routes**, corrected during Task 5: endpoint 22
+(`GET /tasks?direction=sent`) is a *query parameter* on the `GET /tasks` route Phase 3
+already shipped, not a new route. An earlier draft of this line said 81 and made every
+downstream target one too high. The ERD's 81 is a count of *tables* and is unaffected.
 
 > **Testing scope, by owner instruction:** dedicated **unit tests are skipped** this phase.
 > Route-coverage and schema assertions are still written, and the full suite still runs on

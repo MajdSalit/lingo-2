@@ -3,6 +3,7 @@
 namespace App\Interfaces\Accountant;
 
 use App\Models\Shipment;
+use App\Models\ShipmentReceiptConfirmation;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Pagination\LengthAwarePaginator;
 
@@ -60,4 +61,22 @@ interface ShipmentServiceInterface
      * @throws ModelNotFoundException 404, unknown shipment
      */
     public function updateStatus(int $id, string $newStatus, int $branchId, int $employeeId): Shipment;
+
+    /**
+     * Record the RECEIVING branch's assertion that a waybill arrived (spec §2.10).
+     *
+     * Addressed by tracking number, not by shipment id, because a clerk is reading off
+     * paper that can reach the counter before the shipment row does. The number resolves
+     * to a shipment when it matches one and is stored as typed when it does not, so the
+     * assertion exists either way.
+     *
+     * **It does not flip the shipment to `delivered`.** That stays updateStatus()'s
+     * explicit ladder move, which is the target branch's own act and moves stock. Kept
+     * apart so the two records can be reconciled against each other rather than one
+     * quietly overwriting the other — a confirmation typed against the wrong number
+     * would otherwise deliver a shipment nobody received.
+     *
+     * @param  array{trackingNo?: string, destinationBranch?: string|null, carrier?: string|null, notes?: string|null}  $data
+     */
+    public function confirmReceipt(array $data, int $branchId, int $employeeId): ShipmentReceiptConfirmation;
 }

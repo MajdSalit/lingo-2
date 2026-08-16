@@ -5,6 +5,7 @@ namespace App\Decorators\Accountant\ShipmentService;
 use App\Decorators\Accountant\InventoryService\CachedInventoryService;
 use App\Interfaces\Accountant\ShipmentServiceInterface;
 use App\Models\Shipment;
+use App\Models\ShipmentReceiptConfirmation;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -84,6 +85,20 @@ class CachedShipmentService implements ShipmentServiceInterface
         // The write that most needs the subsystem-wide counter: one call changes the
         // board, the source's shelf, the target's shelf and — through the treasury
         // pipeline, which bumps its own counter — the day's expenses.
+        $this->bump();
+
+        return $result;
+    }
+
+    public function confirmReceipt(array $data, int $branchId, int $employeeId): ShipmentReceiptConfirmation
+    {
+        $result = $this->innerService->confirmReceipt($data, $branchId, $employeeId);
+        // Nothing this decorator caches changes: a confirmation writes its own row and
+        // leaves the shipment untouched (spec §2.10), and no endpoint reads confirmations
+        // back yet. Bumped anyway, and deliberately — a receipt is the event a clerk
+        // expects the shipping board to reflect, so if a read is ever added it is already
+        // invalidated, and the cost of being wrong in this direction is one cache miss
+        // against an hour of a board that silently disagrees with the counter.
         $this->bump();
 
         return $result;

@@ -17,6 +17,12 @@ use Illuminate\Validation\Rule;
  *
  * It also turns a typo into an answer: an unrecognised status would otherwise return an
  * empty page, which reads as "you have no tasks" rather than "there is no such status".
+ *
+ * `direction` arrived with v4 (spec §2.1) and is bounded here for the same two reasons.
+ * It has no enum: there is no column behind it — it chooses which of two predicates the
+ * service applies, `branch_id` or `sender_employee_id`. Absent means `incoming`, which is
+ * exactly what this endpoint answered for three phases, and that default is a
+ * compatibility guarantee rather than a convenience.
  */
 class IndexStaffTasksRequest extends FormRequest
 {
@@ -29,6 +35,7 @@ class IndexStaffTasksRequest extends FormRequest
     {
         return [
             'status' => ['nullable', Rule::in(TaskStatus::values())],
+            'direction' => ['nullable', Rule::in(['incoming', 'sent'])],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
         ];
     }

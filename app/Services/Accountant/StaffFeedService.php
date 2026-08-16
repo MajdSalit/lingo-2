@@ -2,22 +2,28 @@
 
 namespace App\Services\Accountant;
 
+use App\Enums\AuditAction;
+use App\Enums\StaffNotificationType;
+use App\Enums\TaskPriority;
 use App\Enums\TaskStatus;
 use App\Exceptions\Accountant\AccountantApiException;
 use App\Interfaces\Accountant\StaffFeedServiceInterface;
+use App\Models\Employee;
 use App\Models\StaffNotification;
 use App\Models\StaffTask;
+use App\Services\AuditLogger;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Override;
 
 /**
  * The read side of the accountant's inbox, plus the one write that acknowledges a task.
  *
- * Notifications are written by StaffNotifier from inside the operations that detect them
- * (spec §2.4) and tasks arrive from another role's API (spec §2.5), so the only thing
- * this class writes is a status.
+ * GENERATED notifications are written by StaffNotifier from inside the operations that
+ * detect them (spec §2.4); this class writes the ones a person composes, and the task a
+ * person raises — Phase 4 made the accountant a sender (spec §2.1).
  *
  * THE BRANCH IS AN ARGUMENT, NEVER A GLOBAL SCOPE. Neither model uses BelongsToBranch, so
  * the predicates below are written by hand — and they have to be: the trait's scope is
@@ -26,6 +32,18 @@ use Override;
  */
 class StaffFeedService implements StaffFeedServiceInterface
 {
+    /** The two ends of `staff_tasks` a caller can ask about. */
+    private const DIRECTION_INCOMING = 'incoming';
+
+    private const DIRECTION_SENT = 'sent';
+
+    public function __construct(
+        // Defaulted to the class the container injects anyway, so a hand-built instance
+        // keeps working; a class-typed parameter is still resolved through make() when
+        // the binding builds this service. ShipmentService takes AuditLogger the same way.
+        private readonly AuditLogger $audit = new AuditLogger,
+    ) {}
+
     /**
      * {@inheritDoc}
      */
@@ -50,11 +68,27 @@ class StaffFeedService implements StaffFeedServiceInterface
      * {@inheritDoc}
      */
     #[Override]
-    public function tasks(array $filters, int $branchId, int $perPage = 15): LengthAwarePaginator
+    public function tasks(array $filters, int $branchId, int $perPage = 15, ?int $employeeId = null): LengthAwarePaginator
     {
-        $query = $this->taskQuery()
-            ->where('branch_id', $branchId)
-            ->latest('id');
+        $query = $this->taskQuery()->latest('id');
+
+        if ($this->direction($filters) === self::DIRECTION_SENT) {
+            if ($employeeId === null) {
+                // Not a silent fallback to the branch inbox: "what did I send" and "what
+                // was sent to my branch" are different questions, and answering the
+                // second when the first was asked looks like data rather than an error.
+                throw ValidationException::withMessages([
+                    'direction' => 'Sent tasks can only be listed for an employee; this account has no employee record.',
+                ]);
+            }
+
+            // By sender alone, with no branch predicate (spec §2.1): the sender IS the
+            // scope here, and an employee who has since moved branches would otherwise
+            // lose everything they raised at the old one.
+            $query->where('sender_employee_id', $employeeId);
+        } else {
+            $query->where('branch_id', $branchId);
+        }
 
         // empty(), matching CachedStaffFeedService's key normalisation exactly: an absent
         // filter and one sent as `?status=` must ask the same question, or the same answer
@@ -115,7 +149,181 @@ class StaffFeedService implements StaffFeedServiceInterface
         return $this->withContext($task);
     }
 
+    /**
+     * {@inheritDoc}
+     */
+    #[Override]
+    public function markNotificationRead(int $id, int $branchId): StaffNotification
+    {
+        // 404 before 403, the ordering updateTaskStatus() uses: the row must exist before
+        // anybody is told whose it is.
+        $notification = StaffNotification::findOrFail($id);
+
+        if ((int) $notification->branch_id !== $branchId) {
+            throw AccountantApiException::forbidden(
+                'Unauthorized. You may only read notifications at your own branch.'
+            );
+        }
+
+        // `??=`, so re-reading an already-read notification does not restate when it was
+        // first seen — the same rule completed_at follows two methods up.
+        $notification->read_at ??= now();
+        $notification->save();
+
+        return $notification;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    #[Override]
+    public function createNotification(array $data, int $branchId, int $employeeId): StaffNotification
+    {
+        // The type is bounded by the enum the model casts to: an unlisted value would
+        // insert cleanly and raise a ValueError the next time the feed was READ, which
+        // is a 500 on a page nobody would connect to this write.
+        $type = StaffNotificationType::tryFrom((string) ($data['type'] ?? StaffNotificationType::ANNOUNCEMENT->value));
+
+        if (! $type) {
+            throw ValidationException::withMessages([
+                'type' => 'A notification type is one of '.implode(', ', StaffNotificationType::values()).'.',
+            ]);
+        }
+
+        return DB::transaction(function () use ($data, $type, $branchId, $employeeId) {
+            $notification = StaffNotification::create([
+                // The caller's own branch, never the body's: this is an announcement to
+                // the people at that branch, and a body-supplied branch would put one
+                // accountant's message in another branch's feed.
+                'branch_id' => $branchId,
+                'type' => $type->value,
+                'title' => (string) ($data['title'] ?? ''),
+                'message' => (string) ($data['message'] ?? ''),
+                // Free text (spec §3.1). The sender addresses a job, not a person, and
+                // the branch may have no employees row holding it today.
+                'target_role' => $data['targetRole'] ?? null,
+                'entity_name' => $data['entityName'] ?? null,
+                'entity_id' => isset($data['entityId']) ? (string) $data['entityId'] : null,
+                // Unread by definition — the sender is not its audience.
+                'read_at' => null,
+            ]);
+
+            $this->audit->record(
+                AuditAction::SEND_NOTIFICATION->value,
+                'StaffNotifications',
+                (string) $notification->id,
+                [
+                    'branch_id' => $branchId,
+                    'sent_by_employee_id' => $employeeId,
+                    'type' => $type->value,
+                    'target_role' => $notification->target_role,
+                ],
+            );
+
+            return $notification;
+        });
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    #[Override]
+    public function createTask(array $data, int $branchId, int $employeeId): StaffTask
+    {
+        $priority = TaskPriority::tryFrom((string) ($data['priority'] ?? TaskPriority::MEDIUM->value));
+
+        if (! $priority) {
+            throw ValidationException::withMessages([
+                'priority' => 'A task priority is one of '.implode(', ', TaskPriority::values()).'.',
+            ]);
+        }
+
+        $recipientName = $data['recipientName'] ?? null;
+
+        return DB::transaction(function () use ($data, $priority, $recipientName, $branchId, $employeeId) {
+            $task = StaffTask::create([
+                'branch_id' => $branchId,
+                'title' => (string) ($data['title'] ?? ''),
+                'description' => $data['description'] ?? null,
+                'sender_employee_id' => $employeeId,
+                // Resolved when the typed name names somebody here, null when it does
+                // not — the free text below is kept either way, so a task addressed to a
+                // person with no employees row is still addressed to them.
+                'assignee_employee_id' => $this->resolveAssignee($recipientName, $branchId),
+                'recipient_name' => $recipientName,
+                'recipient_role' => $data['recipientRole'] ?? null,
+                'due_date' => $data['dueDate'] ?? null,
+                'priority' => $priority->value,
+                'status' => TaskStatus::PENDING->value,
+            ]);
+
+            $this->audit->record(
+                AuditAction::CREATE_TASK->value,
+                'StaffTasks',
+                (string) $task->id,
+                [
+                    'branch_id' => $branchId,
+                    'sender_employee_id' => $employeeId,
+                    'assignee_employee_id' => $task->assignee_employee_id,
+                    'recipient_name' => $task->recipient_name,
+                    'recipient_role' => $task->recipient_role,
+                    'priority' => $priority->value,
+                ],
+            );
+
+            return $this->withContext($task);
+        });
+    }
+
     // ---- internals ---------------------------------------------------------------------
+
+    /**
+     * Which end of the table is being asked about, normalised exactly as
+     * CachedStaffFeedService normalises it for the key.
+     *
+     * Anything unrecognised falls back to `incoming`, which is what this endpoint
+     * answered for three phases — the default is the compatibility guarantee, so it is
+     * also the safe landing place for a value the FormRequest somehow let through.
+     *
+     * @param  array{direction?: string|null}  $filters
+     */
+    private function direction(array $filters): string
+    {
+        return ($filters['direction'] ?? null) === self::DIRECTION_SENT
+            ? self::DIRECTION_SENT
+            : self::DIRECTION_INCOMING;
+    }
+
+    /**
+     * The typed recipient name read back as an employee at this branch, or null.
+     *
+     * Matched on the assembled name rather than on a `name` column, because **`users`
+     * has none** — first/middle/last only. The comparison is done in PHP over the
+     * branch's employees for that reason: no portable SQL expression concatenates three
+     * nullable columns the same way on MySQL and SQLite, and this list is a branch's
+     * staff, not a table scan.
+     *
+     * A name matching two people resolves to neither: guessing which colleague was meant
+     * would assign somebody else's work to them, and `recipient_name` already carries
+     * what the sender wrote.
+     */
+    private function resolveAssignee(?string $recipientName, int $branchId): ?int
+    {
+        $needle = trim((string) $recipientName);
+
+        if ($needle === '') {
+            return null;
+        }
+
+        $matches = Employee::withoutGlobalScope('branch')
+            ->where('branch_id', $branchId)
+            ->with('user')
+            ->get()
+            ->filter(fn (Employee $employee) => $employee->user !== null
+                && mb_strtolower($employee->user->full_name) === mb_strtolower($needle));
+
+        return $matches->count() === 1 ? (int) $matches->first()->id : null;
+    }
 
     /**
      * The identity behind a task's sender and assignee, with the two global scopes that

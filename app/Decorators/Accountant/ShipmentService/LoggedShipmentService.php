@@ -4,6 +4,7 @@ namespace App\Decorators\Accountant\ShipmentService;
 
 use App\Interfaces\Accountant\ShipmentServiceInterface;
 use App\Models\Shipment;
+use App\Models\ShipmentReceiptConfirmation;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Log;
 
@@ -71,6 +72,28 @@ class LoggedShipmentService implements ShipmentServiceInterface
             // The ladder's 400s and the branch rules' 403s land here, and both are
             // refusals a caller will later insist never happened.
             Log::error("[ShipmentService] FAILED to move shipment #{$id} to {$newStatus} for Branch ID: {$branchId}. Error: ".$e->getMessage());
+            throw $e;
+        }
+    }
+
+    public function confirmReceipt(array $data, int $branchId, int $employeeId): ShipmentReceiptConfirmation
+    {
+        $start = microtime(true);
+        $trackingNo = $this->scalar($data['trackingNo'] ?? null);
+        Log::info("[ShipmentService] Branch ID: {$branchId} confirming receipt of waybill {$trackingNo}");
+
+        try {
+            $result = $this->innerService->confirmReceipt($data, $branchId, $employeeId);
+            $ms = round((microtime(true) - $start) * 1000, 2);
+            // Whether the number resolved is the whole point of the line: an unmatched
+            // confirmation is a row somebody has to reconcile by hand later, and it is
+            // indistinguishable from a matched one in the response.
+            $matched = $this->scalar($result->shipment_id, 'UNMATCHED');
+            Log::info("[ShipmentService] Receipt {$result->code} recorded for waybill {$trackingNo} (shipment: {$matched}) in {$ms}ms");
+
+            return $result;
+        } catch (\Exception $e) {
+            Log::error("[ShipmentService] FAILED to confirm receipt of waybill {$trackingNo} for Branch ID: {$branchId}. Error: ".$e->getMessage());
             throw $e;
         }
     }

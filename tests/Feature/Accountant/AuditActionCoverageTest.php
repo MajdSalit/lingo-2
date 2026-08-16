@@ -103,7 +103,12 @@ class AuditActionCoverageTest extends TestCase
      * emptied two more the same way — `pay_fine` from StudentFinanceService::payFine()
      * and `collect_receipt` from RegistrationReceiptService::collect(). Task 4 emptied
      * three: `approve_payroll` and `reject_payroll` from the period ladder, and
-     * `pay_payroll_record` from AccountantPayrollService::payRecord().
+     * `pay_payroll_record` from AccountantPayrollService::payRecord(). Task 5 emptied
+     * the last three — `create_task` and `send_notification` from StaffFeedService, and
+     * `confirm_shipment_receipt` from ShipmentService::confirmReceipt() — so **the list
+     * is now empty and every case in the enum is under the coverage loop above**. That is
+     * the finished state: add to it only for another phase that declares an action ahead
+     * of the code that writes it.
      *
      * Built to expire the same way that one does, rather than to be a list somebody has
      * to remember to prune: the test below asserts each entry is **genuinely still
@@ -112,11 +117,7 @@ class AuditActionCoverageTest extends TestCase
      *
      * @var array<string, string>
      */
-    private const NOT_EMITTED_YET = [
-        'create_task' => 'plan Task 5 — StaffFeedService::createTask()',
-        'send_notification' => 'plan Task 5 — StaffFeedService::createNotification()',
-        'confirm_shipment_receipt' => 'plan Task 5 — ShipmentService::confirmReceipt()',
-    ];
+    private const NOT_EMITTED_YET = [];
 
     /**
      * The one case in the enum that no code path can emit, and the reason it stays.
@@ -233,6 +234,14 @@ class AuditActionCoverageTest extends TestCase
      */
     public function test_every_action_awaiting_its_code_is_still_awaiting_it(): void
     {
+        // Checked before the loop, because the loop asserts nothing at all once the list
+        // is empty — which it now is — and a test that asserts nothing is risky rather
+        // than passing. It is also a real consistency rule: an action cannot both be
+        // waiting on code that is coming and be permanently unwritable.
+        $this->assertSame([], array_values(array_intersect(
+            array_keys(self::NOT_EMITTED_YET), array_keys(self::UNEMITTABLE)
+        )), 'an action cannot be both awaiting its code and exempt from ever having any');
+
         foreach (self::NOT_EMITTED_YET as $action => $owed) {
             $case = AuditAction::from($action);
 

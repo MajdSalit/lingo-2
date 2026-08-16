@@ -32,6 +32,24 @@ class CachedFinancialReportService implements FinancialReportServiceInterface
             fn () => $this->innerService->branchComparison($start, $end));
     }
 
+    public function revenueSources(int $branchId, string $start, string $end): array
+    {
+        // The branch belongs in the key, for the same reason it does on summary() above
+        // and because spec §5 requires it: this reads main_treasury_logs, which is one
+        // branch's drawer.
+        return Cache::remember("revenue_sources_{$branchId}_{$start}_{$end}", 3600,
+            fn () => $this->innerService->revenueSources($branchId, $start, $end));
+    }
+
+    public function monthlyBreakdown(int $branchId, int $months): array
+    {
+        // No date in the key, unlike the two above, because the window is derived from
+        // NOW rather than from the request. The TTL is what expires it, and an hour-old
+        // chart of the last twelve months is off by at most an hour of the current one.
+        return Cache::remember("monthly_breakdown_{$branchId}_{$months}", 3600,
+            fn () => $this->innerService->monthlyBreakdown($branchId, $months));
+    }
+
     /** Not cached: every call mints a fresh file name and expiry. */
     public function export(array $data): array
     {
