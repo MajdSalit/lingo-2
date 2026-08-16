@@ -34,15 +34,17 @@ class EmployeeRegistrationFeatureTest extends TestCase
             'first_name' => 'maya',
             'middle_name' => 'samir',
             'last_name' => 'abo',
-            'user_name' => 'maya_abo_1',
+            // no user_name: the column is commented out in the users migration and in
+            // CreateEmployeeRequest, so nothing accepts or stores one
             'email' => 'mayaabodehen@gmail.com',
             'phone_number' => '0940762515',
             'password' => 'password123',
             'role_id' => $role->id,
         ];
 
-        // 2. Act: Post to the endpoint
-        $response = $this->postJson('/api/employees', $payload);
+        // 2. Act: Post to the endpoint. The route is /createEmployee — there is no
+        // /api/employees, and hitting it 404s before the middleware ever runs.
+        $response = $this->postJson('/api/createEmployee', $payload);
 
         // 3. Assert: Validate the strict CDC response
         $response->assertStatus(201)
@@ -54,7 +56,7 @@ class EmployeeRegistrationFeatureTest extends TestCase
         // 4. Assert: Validate Database Transaction & Multi-tenancy integrity
         $this->assertDatabaseHas('users', [
             'email' => 'mayaabodehen@gmail.com',
-            'user_name' => 'maya_abo_1',
+            'first_name' => 'maya',
         ]);
 
         // Find the newly created user to check their employee record
@@ -70,7 +72,7 @@ class EmployeeRegistrationFeatureTest extends TestCase
     public function test_unauthenticated_user_cannot_access_employee_registration(): void
     {
         // Act without Sanctum::actingAs()
-        $response = $this->postJson('/api/employees', []);
+        $response = $this->postJson('/api/createEmployee', []);
 
         // Assert Sanctum middleware blocks the request
         $response->assertStatus(401);

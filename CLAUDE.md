@@ -61,6 +61,7 @@ The page number inside cached decorators comes from `request()->integer('page', 
 `app/Traits/BelongsToBranch.php` adds a global Eloquent scope filtering by the authenticated user's `employee.branch_id`. It's on 17 models (`Student`, `Teacher`, `Course`, `Employee`, `LibraryFile`, `PlacementTest`, `TeacherPayroll`, `EmployeePayroll`, treasury, reports, …). Consequences:
 
 - Queries on those models silently return only the current employee's branch. `withoutGlobalScopes()` bypasses it (the trait does this itself when loading the employee profile).
+- **The trait is read-side only.** It registers a global scope and nothing else — there is no `creating` hook, so it never populates `branch_id` on insert. Services set that column explicitly, and a `create()` that omits it fails on the NOT NULL constraint no matter who is authenticated. (Two long-standing test failures came from assuming otherwise.)
 - **`users` has no `branch_id`**, so anything keyed off `User` — notably `RemovedUserService` — is institute-wide by necessity.
 - Secretary services using `DB::table(...)` bypass the scope entirely.
 - Seeders and tests with no authenticated user see everything.

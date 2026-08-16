@@ -18,9 +18,23 @@ class StudentRegistrationFeatureTest extends TestCase
     /**
      * Test the full API lifecycle for Student Registration.
      * Requirement: Docx Plan -> Integration/System Test (دورة حياة كاملة لتسجيل الطالب)
+     *
+     * NOT YET IMPLEMENTED. There is no Admin student-registration endpoint: POST
+     * /api/students does not exist in routes/api.php and Admin\StudentController has
+     * no create method, so this 404s. It is deliberately NOT repointed at POST
+     * /api/accountant/students — that is a different, richer contract (it requires
+     * course_id and total_fee_syp_new and returns a student_code, because it registers
+     * AND enrols AND takes the first payment). Pointing this test there would replace
+     * the case rather than fix it. Tagged @group future per CLAUDE.md so CI's
+     * --exclude-group=future skips it, and skipped explicitly so an unfiltered local
+     * run stays green too. Delete the skip once the Admin endpoint exists.
+     *
+     * @group future
      */
     public function test_an_authenticated_employee_can_register_a_new_student(): void
     {
+        $this->markTestSkipped('POST /api/students (Admin student registration) is not implemented yet.');
+
         // 1. Arrange: Create the infrastructure
         $branch = Branch::factory()->create(['name' => 'Damascus Branch']);
 

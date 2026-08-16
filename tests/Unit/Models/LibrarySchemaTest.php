@@ -18,7 +18,12 @@ class LibrarySchemaTest extends TestCase
     public function test_placement_test_belongs_to_a_language(): void
     {
         $language = Language::create(['name' => 'English']);
-        $test = PlacementTest::create([
+
+        // branch_id, level_id and course_id are NOT NULL foreign keys and nothing fills
+        // them implicitly — BelongsToBranch only *filters reads* for an authenticated
+        // user, it never sets the column on insert. The factory supplies all three, the
+        // same way LibraryFileServiceTest builds its rows.
+        $test = PlacementTest::factory()->create([
             'test_name' => 'English Test', 'language_id' => $language->id,
             'question_count' => 20, 'duration_minutes' => 30,
             'status' => PlacementTestStatus::ACTIVE->value,
@@ -32,7 +37,10 @@ class LibrarySchemaTest extends TestCase
     public function test_library_file_stores_size_and_type(): void
     {
         $language = Language::create(['name' => 'German']);
-        $file = LibraryFile::create([
+
+        // Same as above: branch_id, level_id, course_id and directory_id come from the
+        // factory, since no authenticated user exists here to infer a branch from.
+        $file = LibraryFile::factory()->create([
             'file_name' => 'Grammar.pdf', 'file_type' => LibraryFileType::PDF->value,
             'size_bytes' => 2097152, 'language_id' => $language->id,
             'path' => 'http://localhost/storage/library/g.pdf',
