@@ -2,12 +2,10 @@
 
 use App\Http\Controllers\Api\Accountant\BootstrapController;
 use App\Http\Controllers\Api\Accountant\CertificateController;
-// Aliased: App\Http\Controllers\Api\Admin\CourseController already owns the bare name below.
 use App\Http\Controllers\Api\Accountant\CourseController as AccountantCourseController;
 use App\Http\Controllers\Api\Accountant\ExchangeRateController;
 use App\Http\Controllers\Api\Accountant\FinancialReportController;
 use App\Http\Controllers\Api\Accountant\InventoryController;
-// Aliased: App\Http\Controllers\Api\Admin\PayrollController already owns the bare name below.
 use App\Http\Controllers\Api\Accountant\PayrollController as AccountantPayrollController;
 use App\Http\Controllers\Api\Accountant\RegistrationReceiptController;
 use App\Http\Controllers\Api\Accountant\ShipmentController;
@@ -31,6 +29,7 @@ use App\Http\Controllers\Api\SecretaryController;
 use App\Http\Controllers\Api\Student\CatalogController;
 use App\Http\Controllers\Api\Student\CourseController as StudentCourseController;
 use App\Http\Controllers\Api\Student\ExamController;
+use App\Http\Controllers\Api\Student\HomeController;
 use App\Http\Controllers\Api\Student\NotificationController;
 use App\Http\Controllers\Api\Student\ProfileController as StudentProfileController;
 use App\Http\Controllers\Api\Student\SessionController;
@@ -114,6 +113,9 @@ Route::middleware('auth:sanctum')->group(function () {
      * and all response/request keys are snake_case.
      */
     Route::prefix('v1')->group(function () {
+        //home page
+        Route::get('/getHomePage', [HomeController::class, 'getHomePage']);
+
 
         // Catalog
         Route::get('/courses', [CatalogController::class, 'featuredCourses']);
@@ -211,6 +213,37 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/instructors/{id}/timesheet', [AccountantPayrollController::class, 'timesheet']);
         Route::post('/payroll/advances', [AccountantPayrollController::class, 'storeAdvance']);
         Route::put('/payroll/advances/{id}/action', [AccountantPayrollController::class, 'actionAdvance']);
+
+        // The pre-closure count (phase 4, spec §4 endpoint 11). A POST that writes
+        // nothing: the cashier states what they counted and gets the system's figure
+        // back. Registered before '/treasury/closures' would matter only if that were a
+        // parameterised route — it is not, both are literals — but literal-first is the
+        // rule here.
+        Route::post('/treasury/closures/verify', [TreasuryController::class, 'verifyClosure']);
+
+        // The payroll period's approval ladder (phase 4, spec §2.6, endpoints 12-16) and
+        // the two per-record operations it gates (endpoints 17-18). {period} is the
+        // project's M-Y form, 'Aug-2026'; {id} is the composite 'EMP-12' / 'TCH-12' of
+        // spec §2.7, because teachers and staff are paid from two different tables.
+        //
+        // Every one of them is fenced to the caller's own branch inside the service.
+        // THEY ARE NOT ROLE-GATED: the contract describes approval, rejection and the
+        // funds transfer as the manager's ('من المدير'), and this API still has no
+        // authorization layer (spec §6). Recorded as the phase's headline open item.
+        //
+        // '/payroll/consolidated/{period}/...' cannot collide with the two literal
+        // '/payroll/consolidated' routes above: those carry no further segment, and
+        // 'submit-for-approval' is a POST on the bare prefix.
+        Route::put('/payroll/consolidated/{period}/approve', [AccountantPayrollController::class, 'approve']);
+        Route::put('/payroll/consolidated/{period}/reject', [AccountantPayrollController::class, 'reject']);
+        Route::post('/payroll/consolidated/{period}/request-funds', [AccountantPayrollController::class, 'requestFunds']);
+        // The literal '/funds-transfer/confirm' is registered before the bare
+        // '/funds-transfer' out of habit; the two differ by method, so the order is not
+        // load-bearing here.
+        Route::put('/payroll/consolidated/{period}/funds-transfer/confirm', [AccountantPayrollController::class, 'confirmFunds']);
+        Route::post('/payroll/consolidated/{period}/funds-transfer', [AccountantPayrollController::class, 'fundsTransfer']);
+        Route::put('/payroll/records/{id}', [AccountantPayrollController::class, 'updateRecord']);
+        Route::post('/payroll/records/{id}/pay', [AccountantPayrollController::class, 'payRecord']);
 
         Route::get('/reports/financial/summary', [FinancialReportController::class, 'summary']);
         Route::get('/reports/branches/comparison', [FinancialReportController::class, 'comparison']);

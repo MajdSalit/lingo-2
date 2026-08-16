@@ -86,6 +86,22 @@ class LoggedTreasuryService implements TreasuryServiceInterface
         }
     }
 
+    /**
+     * Logged rather than passed through silently: a mismatched drawer is exactly the
+     * event somebody reads the log to reconstruct afterwards, and this is the only trace
+     * of it — verifyClosure() writes nothing, so there is no row to find later.
+     */
+    public function verifyClosure(float $countedUsd, int $branchId): array
+    {
+        $result = $this->innerService->verifyClosure($countedUsd, $branchId);
+
+        Log::info("[TreasuryService] Closure count for Branch ID: {$branchId} came back "
+            .$this->scalar($result['result'] ?? null)
+            .' (difference '.$this->scalar($result['difference_usd'] ?? null).' USD)');
+
+        return $result;
+    }
+
     public function serials(int $branchId, array $filters, int $perPage = 15): LengthAwarePaginator
     {
         return $this->innerService->serials($branchId, $filters, $perPage);

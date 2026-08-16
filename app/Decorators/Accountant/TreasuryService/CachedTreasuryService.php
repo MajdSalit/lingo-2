@@ -89,6 +89,17 @@ class CachedTreasuryService implements TreasuryServiceInterface
         return $result;
     }
 
+    /**
+     * Delegated uncached, and it does not bump: the count is an answer about ONE cashier's
+     * hand at one moment, keyed by a number they typed, and it writes nothing for a cached
+     * page to be stale about. Cached, a recount after finding the missing note would be
+     * served the first count's verdict for the full hour.
+     */
+    public function verifyClosure(float $countedUsd, int $branchId): array
+    {
+        return $this->innerService->verifyClosure($countedUsd, $branchId);
+    }
+
     public function serials(int $branchId, array $filters, int $perPage = 15): LengthAwarePaginator
     {
         $version = Cache::get('treasury_version', 1);

@@ -470,6 +470,56 @@ class TreasuryService implements TreasuryServiceInterface
         return $closure;
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * Nothing is written, deliberately: closing the drawer is `close()`, which stores the
+     * discrepancy and locks the day. This answers the question a cashier asks BEFORE
+     * that, while the notes are still in their hand and a recount is free.
+     *
+     * The comparison is in USD because that is what the count is. `main_treasuries.balance`
+     * is the SYP-new-EQUIVALENT total: it folds every USD payment through whatever rate
+     * applied on the day it was taken, so comparing a counted note total against it would
+     * report a discrepancy on any branch whose rate has moved. The countable figure is the
+     * USD legs of the branch's own vouchers, income less expense.
+     *
+     * All-time, not one day's takings: the signature carries no date, and the question is
+     * what is in the drawer NOW.
+     */
+    #[Override]
+    public function verifyClosure(float $countedUsd, int $branchId): array
+    {
+        $income = TreasuryLogType::INCOME->value;
+        $expense = TreasuryLogType::EXPENSE->value;
+
+        // withoutGlobalScope('branch') with an explicit predicate rather than relying on
+        // the scope: record() and reverse() are both reachable outside a request, and a
+        // figure the cashier is about to compare against a physical count must come from
+        // the branch that was named, not from whoever happens to be authenticated.
+        $logs = MainTreasuryLog::withoutGlobalScope('branch')->where('branch_id', $branchId);
+
+        $systemUsd = round(
+            (float) (clone $logs)->where('transaction_type', $income)->sum('paid_usd')
+            - (float) (clone $logs)->where('transaction_type', $expense)->sum('paid_usd'),
+            2
+        );
+
+        $counted = round($countedUsd, 2);
+        // Negative means the drawer is SHORT — the same sign convention close() stores.
+        $difference = round($counted - $systemUsd, 2);
+
+        return [
+            'branch_id' => $branchId,
+            'system_balance_usd' => $systemUsd,
+            'counted_usd' => $counted,
+            'difference_usd' => $difference,
+            // Compared with a tolerance rather than ===: both sides are floats summed out
+            // of decimal columns, and an exact test on a float would call a matching
+            // drawer mismatched over a rounding artefact nobody can count.
+            'result' => abs($difference) < 0.005 ? 'matched' : 'mismatched',
+        ];
+    }
+
     #[Override]
     public function serials(int $branchId, array $filters, int $perPage = 15): LengthAwarePaginator
     {

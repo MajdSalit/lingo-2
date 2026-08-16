@@ -101,7 +101,9 @@ class AuditActionCoverageTest extends TestCase
      * Task 2 emptied its own line: `dispense_inventory` is emitted by
      * InventoryService::dispense() and is enforced by the coverage loop above. Task 3
      * emptied two more the same way — `pay_fine` from StudentFinanceService::payFine()
-     * and `collect_receipt` from RegistrationReceiptService::collect().
+     * and `collect_receipt` from RegistrationReceiptService::collect(). Task 4 emptied
+     * three: `approve_payroll` and `reject_payroll` from the period ladder, and
+     * `pay_payroll_record` from AccountantPayrollService::payRecord().
      *
      * Built to expire the same way that one does, rather than to be a list somebody has
      * to remember to prune: the test below asserts each entry is **genuinely still
@@ -111,9 +113,6 @@ class AuditActionCoverageTest extends TestCase
      * @var array<string, string>
      */
     private const NOT_EMITTED_YET = [
-        'approve_payroll' => 'plan Task 4 — AccountantPayrollService::approvePeriod()',
-        'reject_payroll' => 'plan Task 4 — AccountantPayrollService::rejectPeriod()',
-        'pay_payroll_record' => 'plan Task 4 — AccountantPayrollService::payRecord()',
         'create_task' => 'plan Task 5 — StaffFeedService::createTask()',
         'send_notification' => 'plan Task 5 — StaffFeedService::createNotification()',
         'confirm_shipment_receipt' => 'plan Task 5 — ShipmentService::confirmReceipt()',

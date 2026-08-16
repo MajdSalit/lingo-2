@@ -22,5 +22,12 @@ interface TreasuryServiceInterface
 
     public function close(int $branchId, int $employeeId, array $data): TreasuryClosure;
 
+    /**
+     * The pre-closure count: what the system says is in the drawer against what the
+     * cashier counted, and the difference between them. Read-only — it writes no
+     * closure, no voucher and no discrepancy row (spec §4, endpoint 11).
+     */
+    public function verifyClosure(float $countedUsd, int $branchId): array;
+
     public function serials(int $branchId, array $filters, int $perPage = 15): LengthAwarePaginator;
 }

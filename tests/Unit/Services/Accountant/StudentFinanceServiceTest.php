@@ -192,6 +192,11 @@ class StudentFinanceServiceTest extends TestCase
             {
                 throw new \RuntimeException('Not used by this test.');
             }
+
+            public function verifyClosure(float $countedUsd, int $branchId): array
+            {
+                throw new \RuntimeException('Not used by this test.');
+            }
         };
     }
 

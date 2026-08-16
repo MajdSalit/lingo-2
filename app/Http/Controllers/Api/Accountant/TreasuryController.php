@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Accountant\ReverseTreasuryTransactionRequest;
 use App\Http\Requests\Accountant\StoreTreasuryClosureRequest;
 use App\Http\Requests\Accountant\StoreTreasuryTransactionRequest;
+use App\Http\Requests\Accountant\VerifyTreasuryClosureRequest;
 use App\Http\Resources\Accountant\TreasuryClosureResource;
 use App\Http\Resources\Accountant\TreasuryTransactionResource;
 use App\Http\Resources\Accountant\UsdBanknoteSerialResource;
@@ -120,6 +121,30 @@ class TreasuryController extends Controller
                 )
             ),
         ], 201);
+    }
+
+    /**
+     * 200, not 201: the count creates nothing. Every other POST in this controller ends
+     * in a row, and answering 201 here would tell a caller a closure had been recorded
+     * when the drawer is still open.
+     */
+    public function verifyClosure(VerifyTreasuryClosureRequest $request): JsonResponse
+    {
+        if (! $branchId = $this->branchId($request)) {
+            return $this->noBranchResponse();
+        }
+
+        $result = $this->treasuryService->verifyClosure(
+            (float) $request->validated()['countedUSD'], $branchId
+        );
+
+        return response()->json([
+            'status' => true,
+            'message' => $result['result'] === 'matched'
+                ? 'The counted cash matches the system balance.'
+                : 'The counted cash does not match the system balance.',
+            'data' => $result,
+        ], 200);
     }
 
     public function serials(Request $request): JsonResponse

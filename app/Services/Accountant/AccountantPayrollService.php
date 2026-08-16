@@ -5,22 +5,27 @@ namespace App\Services\Accountant;
 use App\Enums\AttendanceStatus;
 use App\Enums\AuditAction;
 use App\Enums\PayrollAdvanceStatus;
+use App\Enums\PayrollApprovalStatus;
 use App\Enums\TreasuryCategory;
 use App\Enums\TreasuryLogType;
+use App\Exceptions\Accountant\AccountantApiException;
 use App\Interfaces\Accountant\AccountantPayrollServiceInterface;
 use App\Interfaces\Accountant\TreasuryServiceInterface;
 use App\Models\EmployeeLedger;
 use App\Models\EmployeePayroll;
 use App\Models\MainTreasuryLog;
 use App\Models\PayrollAdvance;
+use App\Models\PayrollPeriod;
 use App\Models\StudentSessionReservation;
 use App\Models\Teacher;
 use App\Models\TeacherPayroll;
 use App\Models\TeacherSessionPrice;
 use App\Models\User;
+use App\Services\Accountant\Concerns\RefusesCancelledCurrency;
 use App\Services\AuditLogger;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -28,6 +33,52 @@ use Override;
 
 class AccountantPayrollService implements AccountantPayrollServiceInterface
 {
+    // The §2.2 refusal, shared with InventoryService and StudentFinanceService rather
+    // than copied a third time: a safety rule written four times is a rule that will be
+    // right in three of them.
+    use RefusesCancelledCurrency;
+
+    /**
+     * The contract's message, verbatim: "a salary cannot be disbursed before the finance
+     * manager has confirmed the payroll funds were received". It is the single rule the
+     * payroll_periods table was built to enforce (spec §2.6), so it is pinned as a
+     * constant rather than typed at the one call site that raises it today.
+     */
+    private const FUNDS_NOT_RECEIVED_MESSAGE = 'لا يمكن صرف الراتب قبل تأكيد استلام الأموال المخصصة للرواتب من المدير المالي';
+
+    /**
+     * The period ladder of spec §2.6: which state each state may move to, and nothing
+     * else. Written as data rather than as a guard per method so the whole machine can be
+     * read in one place — the failure this shape prevents is a rung that is legal going up
+     * in one method and going down in another.
+     *
+     * `rejected` returns to `pending_approval`, which is a resubmission, not a rung
+     * backwards: the month goes back to the manager with the reason cleared.
+     * `paid` is terminal.
+     *
+     * @var array<string, list<string>>
+     */
+    private const PERIOD_LADDER = [
+        'draft' => ['pending_approval'],
+        'pending_approval' => ['payroll_approved', 'rejected'],
+        'payroll_approved' => ['funds_requested'],
+        'funds_requested' => ['funds_sent_notification'],
+        'funds_sent_notification' => ['funds_received'],
+        'funds_received' => ['paid'],
+        'rejected' => ['pending_approval'],
+        'paid' => [],
+    ];
+
+    /**
+     * The period states in which a payslip may still be edited (spec §4, endpoint 17 —
+     * "قبل الاعتماد فقط", before approval only). Everything from `payroll_approved`
+     * onwards is a figure somebody has already signed off, asked head office for, or been
+     * sent money against.
+     *
+     * @var list<string>
+     */
+    private const EDITABLE_PERIOD_STATES = ['draft', 'pending_approval', 'rejected'];
+
     /**
      * Task 9's payout() and actionAdvance() move real money and must go through the
      * treasury's single write path. The dependency is taken now so adding those
@@ -95,15 +146,28 @@ class AccountantPayrollService implements AccountantPayrollServiceInterface
     }
 
     #[Override]
-    public function submitForApproval(int $month, int $year): int
+    public function submitForApproval(int $month, int $year, ?int $branchId = null, ?int $employeeId = null): int
     {
-        return DB::transaction(function () use ($month, $year) {
+        return DB::transaction(function () use ($month, $year, $branchId, $employeeId) {
             // Only drafts move. An approved row must never be dragged back.
             $staff = EmployeePayroll::where('month', $month)->where('year', $year)
                 ->where('status', 'draft')->update(['status' => 'pending_approval']);
 
             $teachers = TeacherPayroll::where('month', $month)->where('year', $year)
                 ->where('status', 'draft')->update(['status' => 'pending_approval']);
+
+            // Phase 4: the same submission, recorded once for the MONTH. The per-person
+            // flips above say "this payslip is ready"; the period row says "the branch
+            // sent August up", which is the fact the approval ladder of spec §2.6 runs
+            // on and the only thing that ever fills submitted_by / submitted_at.
+            //
+            // Guarded on $branchId because the pre-Phase-4 callers — and the unit tests —
+            // pass two arguments and have no branch to name. Without one there is no row
+            // to open: payroll_periods is unique per (branch, month, year) and a
+            // branchless period is not a period.
+            if ($branchId !== null) {
+                $this->openPeriod($month, $year, $branchId, $employeeId);
+            }
 
             // The period is what this operation was addressed by — there is no single row
             // behind it, so the entity id is the month itself.
@@ -412,5 +476,645 @@ class AccountantPayrollService implements AccountantPayrollServiceInterface
 
             return $advance;
         });
+    }
+
+    // ======================================================================================
+    //  Phase 4 — the payroll period's approval ladder, and the two per-record operations
+    //  it gates (spec §2.6, §2.7, endpoints 12-18).
+    //
+    //  CANONICAL LOCK ORDER FOR EVERYTHING BELOW: period -> payslip -> treasury. The
+    //  period is the coarser row and the one both per-record operations consult, so it is
+    //  taken first every time; the treasury is taken last, inside record(), exactly as
+    //  every other money path in this role does. Phase 1 shipped two deadlocks by
+    //  inverting an order, one confirmed with a live ERROR 1205.
+    // ======================================================================================
+
+    /**
+     * {@inheritDoc}
+     */
+    #[Override]
+    public function approvePeriod(int $month, int $year, int $branchId, int $employeeId): PayrollPeriod
+    {
+        return DB::transaction(function () use ($month, $year, $branchId, $employeeId) {
+            $period = $this->lockedPeriod($month, $year, $branchId);
+            $this->assertPeriodAllows($period, PayrollApprovalStatus::PAYROLL_APPROVED);
+
+            $period->approval_status = PayrollApprovalStatus::PAYROLL_APPROVED->value;
+            $period->approved_by = $employeeId;
+            $period->approved_at = now();
+            // A period must never read approved while still carrying the reason it was
+            // refused: the two together are a row nobody can act on without opening the
+            // history to find out which of them is stale.
+            $period->rejection_reason = null;
+            $period->save();
+
+            // The per-person `status` columns are deliberately NOT touched (spec §2.6).
+            // They answer a different question — "is this payslip ready?" — and the whole
+            // reason this table exists is that duplicating the month's state across every
+            // payslip lets two people's rows disagree about whether August was approved.
+
+            $this->audit->record(
+                AuditAction::APPROVE_PAYROLL->value,
+                'PayrollPeriods',
+                (string) $period->id,
+                [
+                    'branch_id' => $branchId,
+                    'month' => $month,
+                    'year' => $year,
+                    'approved_by' => $employeeId,
+                ],
+            );
+
+            return $period;
+        });
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    #[Override]
+    public function rejectPeriod(int $month, int $year, int $branchId, int $employeeId, string $reason): PayrollPeriod
+    {
+        return DB::transaction(function () use ($month, $year, $branchId, $employeeId, $reason) {
+            $period = $this->lockedPeriod($month, $year, $branchId);
+            $this->assertPeriodAllows($period, PayrollApprovalStatus::REJECTED);
+
+            $period->approval_status = PayrollApprovalStatus::REJECTED->value;
+            $period->rejection_reason = $reason;
+            // The same column as an approval, on purpose: it records who ruled on the
+            // month, and a rejection is a ruling. approved_at is left alone — the month
+            // was not approved, and stamping it would make a refused period look signed.
+            $period->approved_by = $employeeId;
+            $period->save();
+
+            // Audited even though no money moved and no payslip changed: "who refused
+            // August, and why" is precisely the question the trail is opened to answer,
+            // and the reason lives only on a row a resubmission is about to clear.
+            $this->audit->record(
+                AuditAction::REJECT_PAYROLL->value,
+                'PayrollPeriods',
+                (string) $period->id,
+                [
+                    'branch_id' => $branchId,
+                    'month' => $month,
+                    'year' => $year,
+                    'rejected_by' => $employeeId,
+                    'reason' => $reason,
+                ],
+            );
+
+            return $period;
+        });
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    #[Override]
+    public function requestFunds(int $month, int $year, int $branchId, int $employeeId, ?float $amount = null): PayrollPeriod
+    {
+        return DB::transaction(function () use ($month, $year, $branchId, $amount) {
+            $period = $this->lockedPeriod($month, $year, $branchId);
+            $this->assertPeriodAllows($period, PayrollApprovalStatus::FUNDS_REQUESTED);
+
+            // Defaulted to what the sheet itself adds up to, rather than made required.
+            // A hand-typed total is a third number free to disagree with the two it sums,
+            // and the branch would be retyping a figure this service can read.
+            // $employeeId is not stored: payroll_periods records who SUBMITTED, who
+            // APPROVED and who CONFIRMED THE FUNDS (spec §3.4), and has no column for who
+            // asked head office or who reported the transfer. It stays in the signature so
+            // all five rungs read alike, and the Logged decorator puts it in the log —
+            // which is the only place those two acts are recorded at all.
+            $period->requested_amount_syp_new = $amount === null
+                ? $this->sheetNetTotal($month, $year, $branchId)
+                : round($amount, 2);
+            $period->approval_status = PayrollApprovalStatus::FUNDS_REQUESTED->value;
+            $period->funds_requested_at = now();
+            $period->save();
+
+            return $period;
+        });
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    #[Override]
+    public function recordFundsTransfer(int $month, int $year, int $branchId, int $employeeId, float $amount): PayrollPeriod
+    {
+        return DB::transaction(function () use ($month, $year, $branchId, $amount) {
+            $period = $this->lockedPeriod($month, $year, $branchId);
+            $this->assertPeriodAllows($period, PayrollApprovalStatus::FUNDS_SENT_NOTIFICATION);
+
+            // $employeeId is not stored here either — see requestFunds().
+            //
+            // NOT defaulted to the requested amount, and kept in its own column: the
+            // difference between what was asked for and what arrived is the thing the
+            // accountant chases, and a single column would lose it the moment a partial
+            // transfer landed.
+            $period->transferred_amount_syp_new = round($amount, 2);
+            $period->approval_status = PayrollApprovalStatus::FUNDS_SENT_NOTIFICATION->value;
+            $period->funds_sent_at = now();
+            $period->save();
+
+            // No treasury voucher. This is head office saying the money is on its way,
+            // not cash crossing this branch's counter — booking it here would credit a
+            // drawer that is still empty, and the salaries are booked out of it one by
+            // one by payRecord() anyway.
+
+            return $period;
+        });
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    #[Override]
+    public function confirmFunds(int $month, int $year, int $branchId, int $employeeId): PayrollPeriod
+    {
+        return DB::transaction(function () use ($month, $year, $branchId, $employeeId) {
+            $period = $this->lockedPeriod($month, $year, $branchId);
+            $this->assertPeriodAllows($period, PayrollApprovalStatus::FUNDS_RECEIVED);
+
+            $period->approval_status = PayrollApprovalStatus::FUNDS_RECEIVED->value;
+            $period->funds_confirmed_by = $employeeId;
+            $period->funds_received_at = now();
+            $period->save();
+
+            return $period;
+        });
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * The two payroll tables are NOT symmetric, and that is the whole difficulty here:
+     * base pay is `base_salary` on a staff row and `gross_salary` on a teacher's,
+     * additions are `total_commissions` against `bonus`, and the net is **`net_pay`
+     * against `net_salary`**. Writing `net_pay` on a teacher row does nothing at all —
+     * no error, no change — so the mapping is per prefix and the net is recomputed with
+     * the column set that row actually has.
+     */
+    #[Override]
+    public function updateRecord(string $recordId, array $data, int $branchId, int $employeeId): Model
+    {
+        // Both refusals before anything is read or written, so neither costs a rollback.
+        $this->refuseCancelledCurrency($data);
+        $this->refuseHourlyPay($data);
+
+        [$prefix, $id] = $this->parseRecordId($recordId);
+
+        // Read UNLOCKED, and only to learn which month this payslip belongs to. The lock
+        // order is period -> payslip, so the period has to be taken first, and it cannot
+        // be named without reading the row. Reading is not locking; the authoritative
+        // re-read under the lock is a few lines down, after the period is held.
+        $unlocked = $this->findRecord($prefix, $id, $branchId);
+
+        return DB::transaction(function () use ($prefix, $id, $branchId, $data, $unlocked) {
+            $period = PayrollPeriod::where('branch_id', $branchId)
+                ->where('month', $unlocked->month)
+                ->where('year', $unlocked->year)
+                ->lockForUpdate()
+                ->first();
+
+            // A month with no period row has never been submitted, so it is still a
+            // draft in every sense — editable. Only a period that has actually been
+            // signed off closes the sheet.
+            if ($period !== null && ! in_array($this->periodStatus($period), self::EDITABLE_PERIOD_STATES, true)) {
+                throw AccountantApiException::conflict(
+                    'This payroll period has already been approved, so its records can no longer be edited. '
+                    .'Payslips may only be corrected before approval.'
+                );
+            }
+
+            $record = $this->lockRecord($prefix, $id, $branchId);
+
+            if ($prefix === 'EMP') {
+                $this->applyIfPresent($record, $data, [
+                    'baseSalarySYPNew' => 'base_salary',
+                    'bonusesSYPNew' => 'total_commissions',
+                    'deductionsSYPNew' => 'total_deductions',
+                ]);
+
+                // Recomputed here, never taken from the body: a client-supplied net is a
+                // fourth number free to disagree with the three it sums.
+                $record->net_pay = round(
+                    (float) $record->base_salary
+                    + (float) $record->total_commissions
+                    - (float) $record->total_deductions,
+                    2
+                );
+            } else {
+                $this->applyIfPresent($record, $data, [
+                    'baseSalarySYPNew' => 'gross_salary',
+                    'bonusesSYPNew' => 'bonus',
+                    'deductionsSYPNew' => 'deductions',
+                ]);
+
+                // A teacher's net carries two more terms than a staff member's: last
+                // month's remainder is still owed and an advance has already been handed
+                // over, so both belong in what is left to pay.
+                $record->net_salary = round(
+                    (float) $record->gross_salary
+                    + (float) $record->bonus
+                    + (float) $record->previous_month_remainder
+                    - (float) $record->deductions
+                    - (float) $record->advance_amount,
+                    2
+                );
+            }
+
+            $record->save();
+
+            // No audit line: AuditAction has no case for editing a payslip (spec §4.3
+            // lists nine, and this is not one of them), and inventing a value here would
+            // be swallowed by record()'s own guard and lost in silence. Recorded as an
+            // open item rather than papered over.
+
+            return $record;
+        });
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * The 409 below is the rule the whole payroll_periods table exists for. Everything
+     * else in this method is bookkeeping around it.
+     */
+    #[Override]
+    public function payRecord(string $recordId, array $data, int $branchId, int $employeeId): Model
+    {
+        $this->refuseCancelledCurrency($data);
+
+        [$prefix, $id] = $this->parseRecordId($recordId);
+
+        // Unlocked, to learn the month. Same reasoning as updateRecord().
+        $unlocked = $this->findRecord($prefix, $id, $branchId);
+
+        return DB::transaction(function () use ($prefix, $id, $branchId, $employeeId, $data, $unlocked) {
+            $period = PayrollPeriod::where('branch_id', $branchId)
+                ->where('month', $unlocked->month)
+                ->where('year', $unlocked->year)
+                ->lockForUpdate()
+                ->first();
+
+            // THE GATE. A missing period row fails it for the same reason a `draft` one
+            // does: nobody has confirmed the money landed, so there is nothing here to
+            // hand over.
+            if ($period === null || $this->periodStatus($period) !== PayrollApprovalStatus::FUNDS_RECEIVED->value) {
+                throw AccountantApiException::conflict(self::FUNDS_NOT_RECEIVED_MESSAGE);
+            }
+
+            $record = $this->lockRecord($prefix, $id, $branchId);
+
+            // Re-read under the lock, which is what makes it a guard rather than a
+            // suggestion: two cashiers clicking pay on the same payslip both saw it
+            // unpaid a moment ago, and the second one now sees this.
+            if ($record->status === 'paid') {
+                throw AccountantApiException::conflict('This salary has already been paid.');
+            }
+
+            $net = round((float) ($prefix === 'EMP' ? $record->net_pay : $record->net_salary), 2);
+
+            if ($net <= 0) {
+                // record() would accept a zero voucher and the drawer would not move, so
+                // the row would read `paid` against a receipt for nothing.
+                throw AccountantApiException::conflict(
+                    'This payroll record has nothing left to disburse. Correct the payslip first.'
+                );
+            }
+
+            // Through record(), never into main_treasury_logs (spec §2.3): it holds the
+            // exchange-rate guard, the negative-amount guard, the drawer lock and its own
+            // audit line, and it takes the treasury lock LAST — which is what the order
+            // above exists to guarantee.
+            //
+            // Booked entirely in the new pound. The amount is the payslip's own net, not
+            // a figure from the body: a salary is the number both sides already agreed
+            // on, and accepting another one here would invent a partial-salary concept
+            // that no column records.
+            $log = $this->treasuryService->record($branchId, $employeeId, [
+                'transaction_type' => TreasuryLogType::EXPENSE->value,
+                'category' => TreasuryCategory::SALARY->value,
+                'title' => 'Salary payment',
+                'description' => $data['description']
+                    ?? sprintf('Salary for %s-%d covering %02d-%d', $prefix, $record->id, $record->month, $record->year),
+                'paid_usd' => 0,
+                'paid_syp_new' => $net,
+                'source_type' => $prefix === 'EMP' ? 'employee_payrolls' : 'teacher_payrolls',
+                'source_id' => $record->id,
+            ]);
+
+            $record->status = 'paid';
+            $record->save();
+
+            // The last rung of the ladder, and the only way anything reaches it: a period
+            // is `paid` exactly when it has no payslip left unpaid. Counted inside this
+            // transaction and after the save above, so the row just paid counts as paid.
+            $this->closePeriodIfFullyPaid($period, $branchId);
+
+            $this->audit->record(
+                AuditAction::PAY_PAYROLL_RECORD->value,
+                'PayrollRecords',
+                // The COMPOSITE id, which is what the operation was addressed by and
+                // what somebody reading the trail has in front of them. The bare integer
+                // would name two different people (spec §2.7).
+                $prefix.'-'.$record->id,
+                [
+                    'branch_id' => $branchId,
+                    'month' => (int) $record->month,
+                    'year' => (int) $record->year,
+                    'amount_syp_new' => $net,
+                    'treasury_log_id' => $log->id,
+                    'paid_by' => $employeeId,
+                ],
+            );
+
+            // Handed to the Resource as a relation rather than written to a column: these
+            // tables have nowhere to store a voucher id, and inventing one here would be
+            // a migration in the middle of a money path.
+            return $record->setRelation('paymentLog', $log);
+        });
+    }
+
+    // ---- internals ---------------------------------------------------------------------
+
+    /**
+     * Opens — or re-opens — the period row for a submitted month. Called from inside
+     * submitForApproval()'s transaction.
+     */
+    private function openPeriod(int $month, int $year, int $branchId, ?int $employeeId): PayrollPeriod
+    {
+        $period = PayrollPeriod::where('branch_id', $branchId)
+            ->where('month', $month)
+            ->where('year', $year)
+            ->lockForUpdate()
+            ->first()
+            ?? new PayrollPeriod([
+                'branch_id' => $branchId,
+                'month' => $month,
+                'year' => $year,
+                'approval_status' => PayrollApprovalStatus::DRAFT->value,
+            ]);
+
+        // Through the same ladder as every other transition, so a month that has already
+        // been approved — or paid — cannot be dragged back to pending_approval by somebody
+        // re-submitting the sheet. submitForApproval() picks up `draft` payslips only for
+        // exactly the same reason.
+        if (in_array(
+            PayrollApprovalStatus::PENDING_APPROVAL->value,
+            self::PERIOD_LADDER[$this->periodStatus($period)] ?? [],
+            true
+        )) {
+            $period->approval_status = PayrollApprovalStatus::PENDING_APPROVAL->value;
+            $period->submitted_at = now();
+            // Kept when the caller has no employee to name, rather than nulled: losing
+            // who submitted it is worse than recording the first submitter twice.
+            $period->submitted_by = $employeeId ?? $period->submitted_by;
+            // A resubmission clears the refusal. A row reading pending_approval while
+            // still carrying last time's reason is two answers to one question.
+            $period->rejection_reason = null;
+        }
+
+        // Outside the guard: a period being opened for the first time has to be persisted
+        // even in the (unreachable) case where the ladder refuses the move.
+        $period->save();
+
+        return $period;
+    }
+
+    /**
+     * The period row a transition was addressed to, held for the rest of the transaction.
+     *
+     * 409 rather than 404 when it is missing: the row's absence is a fact about where the
+     * process is, not about a bad URL, and the caller can retry after submitting the
+     * sheet — which is exactly what 409 means and 404 does not.
+     */
+    private function lockedPeriod(int $month, int $year, int $branchId): PayrollPeriod
+    {
+        // No BelongsToBranch on PayrollPeriod (spec §3.4), so the branch predicate is
+        // written by hand — and being written by hand it also fences the operation: a
+        // period at another branch is simply not found, and nothing is written.
+        $period = PayrollPeriod::where('branch_id', $branchId)
+            ->where('month', $month)
+            ->where('year', $year)
+            ->lockForUpdate()
+            ->first();
+
+        if ($period === null) {
+            throw AccountantApiException::conflict(
+                'No payroll sheet has been submitted for this period at your branch, so there is '
+                .'nothing to act on yet. Submit the sheet for approval first.'
+            );
+        }
+
+        return $period;
+    }
+
+    /**
+     * The ladder of spec §2.6, enforced in one place.
+     *
+     * **409, not the 400 the shipment ladder answers.** A shipment can never walk back
+     * down its ladder from any state, so there is no state the caller could wait for —
+     * which is what makes 400 right there. Here every rung IS reachable, just not yet:
+     * the caller has to wait for the month to get there, and 409 is the code that says so.
+     */
+    private function assertPeriodAllows(PayrollPeriod $period, PayrollApprovalStatus $target): void
+    {
+        $current = $this->periodStatus($period);
+
+        if (! in_array($target->value, self::PERIOD_LADDER[$current] ?? [], true)) {
+            throw AccountantApiException::conflict(
+                "This payroll period is '{$current}' and cannot move to '{$target->value}'."
+            );
+        }
+    }
+
+    /**
+     * The period's state as a plain string.
+     *
+     * The column is cast to PayrollApprovalStatus, but a value just assigned as a string
+     * comes back as a string until the model is refreshed, and a `===` between the two is
+     * false — which would silently open every gate in this file.
+     */
+    private function periodStatus(PayrollPeriod $period): string
+    {
+        $status = $period->approval_status;
+
+        return $status instanceof PayrollApprovalStatus ? $status->value : (string) $status;
+    }
+
+    /** What the month's payslips actually add up to, both tables, net of everything. */
+    private function sheetNetTotal(int $month, int $year, int $branchId): float
+    {
+        $staff = (float) EmployeePayroll::withoutGlobalScope('branch')
+            ->where('branch_id', $branchId)->where('month', $month)->where('year', $year)
+            ->sum('net_pay');
+
+        // net_salary, not net_pay — the teacher table spells the same concept differently
+        // and the wrong column here would sum a column that does not exist and return 0.
+        $teachers = (float) TeacherPayroll::withoutGlobalScope('branch')
+            ->where('branch_id', $branchId)->where('month', $month)->where('year', $year)
+            ->sum('net_salary');
+
+        return round($staff + $teachers, 2);
+    }
+
+    /**
+     * The period reaches `paid` when nothing is left unpaid — never by being told so.
+     *
+     * Called inside payRecord()'s transaction while the period row is locked. A month
+     * with no payslips at all is left alone: "everything is paid" is not true of a sheet
+     * that was never written.
+     */
+    private function closePeriodIfFullyPaid(PayrollPeriod $period, int $branchId): void
+    {
+        $month = (int) $period->month;
+        $year = (int) $period->year;
+
+        $staff = EmployeePayroll::withoutGlobalScope('branch')
+            ->where('branch_id', $branchId)->where('month', $month)->where('year', $year);
+
+        $teachers = TeacherPayroll::withoutGlobalScope('branch')
+            ->where('branch_id', $branchId)->where('month', $month)->where('year', $year);
+
+        if ((clone $staff)->count() + (clone $teachers)->count() === 0) {
+            return;
+        }
+
+        $unpaid = (clone $staff)->where('status', '!=', 'paid')->count()
+            + (clone $teachers)->where('status', '!=', 'paid')->count();
+
+        if ($unpaid === 0) {
+            $period->approval_status = PayrollApprovalStatus::PAID->value;
+            $period->save();
+        }
+    }
+
+    /**
+     * The composite id of spec §2.7, split into its table and its key.
+     *
+     * A bare integer is refused rather than guessed: teachers and staff are paid from two
+     * different tables, so `101` names two different people and guessing picks the wrong
+     * one's salary half the time.
+     *
+     * @return array{0: string, 1: int}
+     */
+    private function parseRecordId(string $recordId): array
+    {
+        // Case-insensitive on the prefix alone. `emp-12` is unambiguously the same
+        // payslip; there is nothing to guess.
+        if (preg_match('/^(EMP|TCH)-(\d+)$/i', trim($recordId), $matches) !== 1) {
+            throw ValidationException::withMessages([
+                'id' => 'A payroll record id must be EMP-{id} for a staff payslip or TCH-{id} for a '
+                    .'teacher payslip. Staff and teachers are paid from two different tables, so a '
+                    .'bare number does not identify one person.',
+            ]);
+        }
+
+        return [strtoupper($matches[1]), (int) $matches[2]];
+    }
+
+    /** Which model a prefix addresses. */
+    private function recordModel(string $prefix): string
+    {
+        return $prefix === 'EMP' ? EmployeePayroll::class : TeacherPayroll::class;
+    }
+
+    /**
+     * The payslip, unlocked, fenced to the caller's branch.
+     *
+     * 404 for a row that does not exist (the id is a route parameter, not a field, which
+     * is the same call payout() makes) and 403 for one at another branch — before
+     * anything is written, and told apart on purpose: "no such payslip" and "not yours"
+     * are different facts and merging them would send an accountant hunting for a row
+     * that is sitting there.
+     */
+    private function findRecord(string $prefix, int $id, int $branchId): Model
+    {
+        $model = $this->recordModel($prefix);
+
+        // withoutGlobalScope('branch') and an explicit predicate: the services are
+        // reachable outside a request, where the scope has no employee to read a branch
+        // from and would find everything.
+        $record = $model::withoutGlobalScope('branch')->whereKey($id)->firstOrFail();
+
+        if ((int) $record->branch_id !== $branchId) {
+            throw AccountantApiException::forbidden(
+                'Unauthorized. You may only work on payroll records at your own branch.'
+            );
+        }
+
+        return $record;
+    }
+
+    /** The same row again, under its lock, inside the transaction. */
+    private function lockRecord(string $prefix, int $id, int $branchId): Model
+    {
+        $model = $this->recordModel($prefix);
+
+        $record = $model::withoutGlobalScope('branch')->whereKey($id)->lockForUpdate()->firstOrFail();
+
+        // Re-checked under the lock rather than trusted from the unlocked read: a row
+        // cannot change branch today, but the guard costs nothing and the day it can, the
+        // failure would be money leaving the wrong drawer.
+        if ((int) $record->branch_id !== $branchId) {
+            throw AccountantApiException::forbidden(
+                'Unauthorized. You may only work on payroll records at your own branch.'
+            );
+        }
+
+        return $record;
+    }
+
+    /**
+     * Copies the body's keys onto the row's columns — but only the keys that were sent.
+     *
+     * A PUT here is a correction of one or two figures, not a replacement of the payslip:
+     * treating an absent key as zero would wipe a deduction the caller never mentioned.
+     *
+     * @param  array<string, string>  $map  body key => column
+     */
+    private function applyIfPresent(Model $record, array $data, array $map): void
+    {
+        foreach ($map as $key => $column) {
+            if (array_key_exists($key, $data) && $data[$key] !== null) {
+                $record->{$column} = round((float) $data[$key], 2);
+            }
+        }
+    }
+
+    /**
+     * The hourly-pay legs the v4 body carries for a teacher, refused rather than dropped.
+     *
+     * `teacher_payrolls` has no hourly-rate and no hours column, and neither does
+     * `employee_payrolls`. Phase 1 already recorded `hourly_rate_syp_new` as STUBBED for
+     * the same reason: `teacher_session_prices` stores a per-SESSION price, and this
+     * project pays teachers by the session everywhere it pays them at all —
+     * `total_singular_sessions` / `total_plural_sessions` are the columns that exist.
+     *
+     * Accepting the keys and writing nothing is the `sypOld` mistake in a different
+     * costume: the accountant would be told the rate was saved, and next month nobody
+     * could say what rate had been used. Adding the columns was the alternative and was
+     * rejected deliberately — it would introduce a second, unbacked pay model that
+     * nothing computes, nothing seeds and no other endpoint reads, and it would put
+     * `gross_salary` under two authors. The schema delta for this phase is also closed:
+     * the ERD (plan Task 7) is drawn and committed against exactly five new tables and
+     * four new columns.
+     *
+     * So the field is refused, loudly, with the field that IS persisted named in the
+     * message.
+     */
+    private function refuseHourlyPay(array $data): void
+    {
+        foreach (['hourlyRateSYPNew', 'hoursWorked'] as $key) {
+            if (($data[$key] ?? null) !== null) {
+                throw ValidationException::withMessages([
+                    $key => 'Hourly pay is not recorded by this system: teachers are paid per session, '
+                        .'and no payroll table has an hourly rate or an hours column. Send the total as '
+                        .'baseSalarySYPNew instead — nothing here can store the rate it was worked out from.',
+                ]);
+            }
+        }
     }
 }

@@ -23,6 +23,14 @@ enum TreasuryCategory: string
     // lands as uncategorised free text. main_treasury_logs.category is a plain nullable
     // string with no DB constraint, so this is a code-only change.
     case INVENTORY_SALE = 'inventory_sale';
+    // One person's salary leaving the drawer (spec §4, endpoint 18). Distinct from
+    // INSTRUCTOR_PAYOUT, which settles a teacher's session earnings against a date
+    // window: this one disburses a named payslip for a named month, and reporting the
+    // two under one category would make it impossible to tell a month's payroll from
+    // the ad-hoc payouts around it. Added for the same reason SHIPPING and
+    // INVENTORY_SALE were — main_treasury_logs.category is a plain nullable string with
+    // no DB constraint, so this is a code-only change.
+    case SALARY = 'salary';
 
     public static function values(): array
     {
