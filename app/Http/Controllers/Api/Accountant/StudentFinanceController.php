@@ -3,12 +3,15 @@
 namespace App\Http\Controllers\Api\Accountant;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Accountant\IndexStudentFinesRequest;
+use App\Http\Requests\Accountant\PayStudentFineRequest;
 use App\Http\Requests\Accountant\RecordAttendanceRequest;
 use App\Http\Requests\Accountant\StoreAccountantStudentRequest;
 use App\Http\Requests\Accountant\StoreStudentAdjustmentRequest;
 use App\Http\Requests\Accountant\StoreStudentPaymentRequest;
 use App\Http\Requests\Accountant\WithdrawStudentRequest;
 use App\Http\Resources\Accountant\StudentDuesResource;
+use App\Http\Resources\Accountant\StudentFineResource;
 use App\Http\Resources\Accountant\StudentPaymentResource;
 use App\Interfaces\Accountant\StudentFinanceServiceInterface;
 use Illuminate\Http\JsonResponse;
@@ -191,5 +194,68 @@ class StudentFinanceController extends Controller
                 'refund_amount_syp_new' => 0,
             ],
         ], 200);
+    }
+    // ---- Phase 4 (endpoints 6-8): the dues header, the fines list, the fine payment ----
+
+    /**
+     * `GET /financials/students/summary`. The caller's own branch (spec §4.1) — the
+     * header belongs to the list underneath it, and that list is branch-scoped.
+     */
+    public function summary(Request $request): JsonResponse
+    {
+        if (! $branchId = $this->branchId($request)) {
+            return $this->noBranchResponse();
+        }
+
+        // summary() returns a plain array already shaped to the contract, so it goes
+        // straight into `data` with no Resource — statement() does the same.
+        return response()->json([
+            'status' => true,
+            'message' => 'Student financial summary retrieved successfully.',
+            'data' => $this->studentFinanceService->summary($branchId),
+        ], 200);
+    }
+
+    public function fines(IndexStudentFinesRequest $request): JsonResponse
+    {
+        if (! $branchId = $this->branchId($request)) {
+            return $this->noBranchResponse();
+        }
+
+        $page = $this->studentFinanceService->fines(
+            $request->only(['status', 'search']),
+            $branchId,
+            $request->integer('per_page', 15)
+        );
+
+        return response()->json([
+            'status' => true,
+            'message' => 'Student fines retrieved successfully.',
+            'data' => StudentFineResource::collection($page->items()),
+            // Root-level sibling of `data`, matching the rest of the Accountant API.
+            'pagination' => [
+                'total_items' => $page->total(),
+                'page_size' => $page->perPage(),
+                'current_page' => $page->currentPage(),
+                'total_pages' => $page->lastPage(),
+            ],
+        ], 200);
+    }
+
+    public function payFine(PayStudentFineRequest $request, int $id): JsonResponse
+    {
+        if (! $branchId = $this->branchId($request)) {
+            return $this->noBranchResponse();
+        }
+
+        return response()->json([
+            'status' => true,
+            'message' => 'Fine payment recorded successfully.',
+            'data' => new StudentFineResource($this->studentFinanceService->payFine(
+                $id, $request->validated(), $branchId, $request->user()->employee->id
+            )),
+            // 201 like every other Accountant POST that creates a row — this one creates
+            // the treasury voucher, and may create a commission ledger line with it.
+        ], 201);
     }
 }

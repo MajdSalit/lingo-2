@@ -8,6 +8,7 @@ use App\Models\MainTreasuryLog;
 use App\Models\Student;
 use App\Models\StudentCertificateRequest;
 use App\Models\StudentCourse;
+use App\Models\StudentFine;
 use App\Models\StudentSessionReservation;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Cache;
@@ -15,6 +16,19 @@ use Illuminate\Support\Facades\Cache;
 class CachedStudentFinanceService implements StudentFinanceServiceInterface
 {
     public function __construct(private StudentFinanceServiceInterface $innerService) {}
+
+    /** This subsystem's counter, named once so a typo cannot silently stop invalidating. */
+    public const VERSION_KEY = 'student_finance_version';
+
+    /**
+     * The treasury's counter, as CachedTreasuryService spells it.
+     *
+     * Repeated as a literal rather than referenced, because that decorator holds it as a
+     * literal too — but never re-derived at a call site: spec §5 requires a fine payment
+     * to orphan BOTH domains, and Phase 1 shipped a cross-service staleness bug by
+     * bumping one of two counters. One name, one place, in this file.
+     */
+    private const TREASURY_VERSION_KEY = 'treasury_version';
 
     /**
      * The bump is IMMEDIATE, deliberately not deferred to DB::afterCommit() the way
@@ -35,13 +49,17 @@ class CachedStudentFinanceService implements StudentFinanceServiceInterface
      * decorated call in DB::transaction, switch this to DB::afterCommit as
      * CachedTreasuryService does.
      */
-    private function bump(): void
+    private function bump(string ...$keys): void
     {
-        // increment() on a missing key lands on 1, which equals the read default below
-        // — so the first write would silently fail to invalidate. add() first, with the
-        // TTL, guarantees the counter moves off the default.
-        Cache::add('student_finance_version', 1, 3600);
-        Cache::increment('student_finance_version');
+        $keys = $keys === [] ? [self::VERSION_KEY] : $keys;
+
+        foreach ($keys as $key) {
+            // increment() on a missing key lands on 1, which equals the read default below
+            // — so the first write would silently fail to invalidate. add() first, with the
+            // TTL, guarantees the counter moves off the default.
+            Cache::add($key, 1, 3600);
+            Cache::increment($key);
+        }
     }
 
     /**
@@ -58,7 +76,7 @@ class CachedStudentFinanceService implements StudentFinanceServiceInterface
 
     public function dues(array $filters, int $perPage = 15): LengthAwarePaginator
     {
-        $version = Cache::get('student_finance_version', 1);
+        $version = Cache::get(self::VERSION_KEY, 1);
         $page = request()->integer('page', 1);
         $key = 'student_dues_v'.$version.'_'.$this->branchKey().'_'
             .md5(json_encode($filters))."_page_{$page}_{$perPage}";
@@ -102,7 +120,7 @@ class CachedStudentFinanceService implements StudentFinanceServiceInterface
 
     public function statement(int $studentId): array
     {
-        $version = Cache::get('student_finance_version', 1);
+        $version = Cache::get(self::VERSION_KEY, 1);
 
         // Branch in the key: statement() reads branch-scoped tables, and student ids are
         // institute-wide, so without it one branch's accountant can be served a statement
@@ -130,7 +148,7 @@ class CachedStudentFinanceService implements StudentFinanceServiceInterface
 
     public function receipt(int $treasuryLogId): array
     {
-        $version = Cache::get('student_finance_version', 1);
+        $version = Cache::get(self::VERSION_KEY, 1);
 
         // Versioned rather than permanent even though the voucher itself is immutable:
         // the receipt carries remaining_balance_syp_new, which moves with every later
@@ -170,7 +188,7 @@ class CachedStudentFinanceService implements StudentFinanceServiceInterface
 
     public function certificates(array $filters, int $perPage = 15): LengthAwarePaginator
     {
-        $version = Cache::get('student_finance_version', 1);
+        $version = Cache::get(self::VERSION_KEY, 1);
         $page = request()->integer('page', 1);
         $key = 'student_certificates_v'.$version.'_'.$this->branchKey().'_'
             .md5(json_encode($filters))."_page_{$page}_{$perPage}";
@@ -200,6 +218,54 @@ class CachedStudentFinanceService implements StudentFinanceServiceInterface
         // withdrawn student keeps seeing the course under "my courses" — and missing it
         // from "completed" — for up to an hour.
         CachedStudentCourseService::bumpVersionFor($studentId);
+
+        return $result;
+    }
+    // ---- Phase 4 (endpoints 6-8) --------------------------------------------------
+
+    /**
+     * The branch is an ARGUMENT here, not read from the request, so it goes in the key
+     * from the argument. branchKey() would agree today — the controller passes the
+     * caller's own branch — but a key that describes something other than what the
+     * method was asked for is one refactor away from serving branch 2 branch 1's totals.
+     */
+    public function summary(int $branchId): array
+    {
+        $version = Cache::get(self::VERSION_KEY, 1);
+
+        return Cache::remember("student_finance_summary_v{$version}_{$branchId}", 3600,
+            fn () => $this->innerService->summary($branchId));
+    }
+
+    public function fines(array $filters, int $branchId, int $perPage = 15): LengthAwarePaginator
+    {
+        $version = Cache::get(self::VERSION_KEY, 1);
+        $page = request()->integer('page', 1);
+        // Hashed rather than interpolated: `search` is free text, so an unhashed key
+        // would let any caller grow a Redis key to whatever length they liked.
+        $key = 'student_fines_v'.$version.'_'.$branchId.'_'
+            .md5(json_encode($filters))."_page_{$page}_{$perPage}";
+
+        return Cache::remember($key, 3600, fn () => $this->innerService->fines($filters, $branchId, $perPage));
+    }
+
+    public function payFine(int $fineId, array $data, int $branchId, int $employeeId): StudentFine
+    {
+        $result = $this->innerService->payFine($fineId, $data, $branchId, $employeeId);
+
+        // BOTH counters (spec §5). The fine settles a receivable — so summary(), fines(),
+        // dues() and every statement are stale — AND puts cash in the drawer, so the
+        // treasury's transaction list and daily stats are stale too. Bumping only this
+        // subsystem's counter is exactly the cross-service staleness bug Phase 1 shipped:
+        // each set of numbers looks right on its own and the two disagree for an hour.
+        // The inner Cached treasury decorator bumps its own counter as well, and that
+        // redundancy is the point — this call site does not depend on a decorator two
+        // layers down to keep the promise it made.
+        //
+        // Immediate, like every other write here: payFine() opens and closes its own
+        // transaction inside the BASE service, so by the time this line runs the write
+        // has committed. See bump() for what would invalidate that.
+        $this->bump(self::VERSION_KEY, self::TREASURY_VERSION_KEY);
 
         return $result;
     }

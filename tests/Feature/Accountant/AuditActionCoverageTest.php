@@ -99,7 +99,9 @@ class AuditActionCoverageTest extends TestCase
      * services that already exist and simply have not grown the method yet.
      *
      * Task 2 emptied its own line: `dispense_inventory` is emitted by
-     * InventoryService::dispense() and is enforced by the coverage loop above.
+     * InventoryService::dispense() and is enforced by the coverage loop above. Task 3
+     * emptied two more the same way — `pay_fine` from StudentFinanceService::payFine()
+     * and `collect_receipt` from RegistrationReceiptService::collect().
      *
      * Built to expire the same way that one does, rather than to be a list somebody has
      * to remember to prune: the test below asserts each entry is **genuinely still
@@ -109,8 +111,6 @@ class AuditActionCoverageTest extends TestCase
      * @var array<string, string>
      */
     private const NOT_EMITTED_YET = [
-        'pay_fine' => 'plan Task 3 — StudentFinanceService::payFine()',
-        'collect_receipt' => 'plan Task 3 — RegistrationReceiptService::collect()',
         'approve_payroll' => 'plan Task 4 — AccountantPayrollService::approvePeriod()',
         'reject_payroll' => 'plan Task 4 — AccountantPayrollService::rejectPeriod()',
         'pay_payroll_record' => 'plan Task 4 — AccountantPayrollService::payRecord()',

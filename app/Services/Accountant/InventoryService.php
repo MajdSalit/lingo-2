@@ -26,6 +26,7 @@ use App\Models\Shipment;
 use App\Models\ShipmentItem;
 use App\Models\Student;
 use App\Models\StudentDeliverable;
+use App\Services\Accountant\Concerns\RefusesCancelledCurrency;
 use App\Services\AuditLogger;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -47,6 +48,9 @@ use Override;
  */
 class InventoryService implements InventoryServiceInterface
 {
+    // The §2.2 refusal, shared with every other service that takes cash.
+    use RefusesCancelledCurrency;
+
     /**
      * The contract's 409 body, verbatim from the `خطأ - الطلب معتمد مسبقاً` example on
      * `PUT /inventory/requests/:id`: "the request cannot be edited after it is approved".
@@ -1302,30 +1306,6 @@ class InventoryService implements InventoryServiceInterface
         }
 
         return $item;
-    }
-
-    /**
-     * Spec §2.2: the cancelled currency is accepted as a key and refused as a value.
-     *
-     * The government cancelled it before a line of this API was written and three phases
-     * of schema carry two legs, so there is nowhere to put it. Answering 201 and dropping
-     * it would leave a cashier's drawer short by whatever they were handed, with the
-     * receipt agreeing that nothing was taken. Both spellings the v4 bodies use are
-     * checked, because a leg refused under one name and ignored under the other is the
-     * same silent loss.
-     *
-     * @param  array<string, mixed>  $data
-     */
-    private function refuseCancelledCurrency(array $data): void
-    {
-        foreach (['sypOld', 'sypOldAmount'] as $key) {
-            if ((float) ($data[$key] ?? 0) != 0.0) {
-                throw ValidationException::withMessages([
-                    $key => 'The old Syrian pound was cancelled and cannot be recorded. '
-                        .'Take the payment in USD or in the new pound, or record it as zero.',
-                ]);
-            }
-        }
     }
 
     /**

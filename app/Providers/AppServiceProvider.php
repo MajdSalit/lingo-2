@@ -12,6 +12,8 @@ use App\Decorators\Accountant\FinancialReportService\CachedFinancialReportServic
 use App\Decorators\Accountant\FinancialReportService\LoggedFinancialReportService;
 use App\Decorators\Accountant\InventoryService\CachedInventoryService;
 use App\Decorators\Accountant\InventoryService\LoggedInventoryService;
+use App\Decorators\Accountant\RegistrationReceiptService\CachedRegistrationReceiptService;
+use App\Decorators\Accountant\RegistrationReceiptService\LoggedRegistrationReceiptService;
 use App\Decorators\Accountant\ShipmentService\CachedShipmentService;
 use App\Decorators\Accountant\ShipmentService\LoggedShipmentService;
 use App\Decorators\Accountant\StaffFeedService\CachedStaffFeedService;
@@ -57,6 +59,7 @@ use App\Interfaces\Accountant\CourseBatchServiceInterface;
 use App\Interfaces\Accountant\ExchangeRateServiceInterface;
 use App\Interfaces\Accountant\FinancialReportServiceInterface;
 use App\Interfaces\Accountant\InventoryServiceInterface;
+use App\Interfaces\Accountant\RegistrationReceiptServiceInterface;
 use App\Interfaces\Accountant\ShipmentServiceInterface;
 use App\Interfaces\Accountant\StaffFeedServiceInterface;
 use App\Interfaces\Accountant\StudentFinanceServiceInterface;
@@ -87,11 +90,14 @@ use App\Interfaces\Student\StudentNotificationServiceInterface;
 use App\Interfaces\Student\StudentProfileServiceInterface;
 use App\Interfaces\Student\StudentSessionServiceInterface;
 use App\Interfaces\Student\StudentToolsServiceInterface;
+use App\Listeners\SendEmailOtpNotification;
+use App\Notifications\SendWhatsAppOtpNotification;
 use App\Services\Accountant\AccountantPayrollService;
 use App\Services\Accountant\CourseBatchService;
 use App\Services\Accountant\ExchangeRateService;
 use App\Services\Accountant\FinancialReportService;
 use App\Services\Accountant\InventoryService;
+use App\Services\Accountant\RegistrationReceiptService;
 use App\Services\Accountant\ShipmentService;
 use App\Services\Accountant\StaffFeedService;
 use App\Services\Accountant\StudentFinanceService;
@@ -122,6 +128,8 @@ use App\Services\Student\StudentNotificationService;
 use App\Services\Student\StudentProfileService;
 use App\Services\Student\StudentSessionService;
 use App\Services\Student\StudentToolsService;
+use Illuminate\Auth\Events\Registered;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -131,6 +139,19 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+
+    // Only trigger WhatsApp OTP listener on Registered event
+        Event::listen(
+            Registered::class,
+            SendWhatsAppOtpNotification::class
+        );
+
+        
+        Event::listen(
+            Registered::class,
+            SendEmailOtpNotification::class
+        );
+
         // Bind the Auth Interface to the concrete Service
         $this->app->bind(AuthServiceInterface::class, AuthService::class);
 
@@ -314,6 +335,24 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(ShipmentServiceInterface::class, function ($app) {
             return new LoggedShipmentService(
                 new CachedShipmentService($app->make(ShipmentService::class))
+            );
+        });
+
+        // The registration collection queue (phase 4, spec §2.5). Its own
+        // `registration_version` counter, and a write that also bumps
+        // `student_finance_version` and `treasury_version` from inside its Cached
+        // decorator — a collection writes into all three domains (spec §5).
+        //
+        // The base service asks for the CONCRETE StudentFinanceService rather than the
+        // interface, and that is deliberate: collect() wraps the payment in its own
+        // transaction, and CachedStudentFinanceService bumps immediately rather than in
+        // DB::afterCommit, so reaching it from inside an open transaction would publish
+        // a version key ahead of the commit. Laravel autowires the concrete class, whose
+        // own dependencies (TreasuryServiceInterface, ExchangeRateServiceInterface) are
+        // bound above and still reach their full pipelines.
+        $this->app->bind(RegistrationReceiptServiceInterface::class, function ($app) {
+            return new LoggedRegistrationReceiptService(
+                new CachedRegistrationReceiptService($app->make(RegistrationReceiptService::class))
             );
         });
 

@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\Accountant\FinancialReportController;
 use App\Http\Controllers\Api\Accountant\InventoryController;
 // Aliased: App\Http\Controllers\Api\Admin\PayrollController already owns the bare name below.
 use App\Http\Controllers\Api\Accountant\PayrollController as AccountantPayrollController;
+use App\Http\Controllers\Api\Accountant\RegistrationReceiptController;
 use App\Http\Controllers\Api\Accountant\ShipmentController;
 use App\Http\Controllers\Api\Accountant\StaffFeedController;
 use App\Http\Controllers\Api\Accountant\StudentFinanceController;
@@ -183,6 +184,21 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/financials/receipts/{id}/print', [StudentFinanceController::class, 'receipt']);
 
         Route::post('/attendance/sessions', [StudentFinanceController::class, 'attendance']);
+
+        // Student financials and the registration collection queue (phase 4, spec §4
+        // endpoints 6-10). All five are the caller's own branch: the summary heads the
+        // dues list above it, the fines list is that branch's receivables, and both
+        // writes are fenced inside their services — 403, nothing written.
+        //
+        // '/financials/students/summary' cannot be captured as an id: the only other
+        // route under that prefix is the exact '/financials/students' above, and the two
+        // '/financials/students/{id}/...' routes are POSTs that carry a further segment.
+        Route::get('/financials/students/summary', [StudentFinanceController::class, 'summary']);
+        Route::get('/financials/fines', [StudentFinanceController::class, 'fines']);
+        Route::post('/financials/fines/{id}/pay', [StudentFinanceController::class, 'payFine']);
+        Route::get('/registration/receipts', [RegistrationReceiptController::class, 'index']);
+        Route::post('/registration/receipts/{id}/collect', [RegistrationReceiptController::class, 'collect']);
+
         Route::post('/students/{id}/withdraw', [StudentFinanceController::class, 'withdraw']);
 
         Route::get('/certificates', [CertificateController::class, 'index']);

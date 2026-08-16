@@ -2,10 +2,12 @@
 
 namespace App\Interfaces\Accountant;
 
+use App\Exceptions\Accountant\AccountantApiException;
 use App\Models\MainTreasuryLog;
 use App\Models\Student;
 use App\Models\StudentCertificateRequest;
 use App\Models\StudentCourse;
+use App\Models\StudentFine;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Validation\ValidationException;
 
@@ -54,4 +56,54 @@ interface StudentFinanceServiceInterface
      * @throws ValidationException 422, no active enrolment at this branch
      */
     public function outstandingFor(int $studentId): float;
+
+    // Phase 4, Task 3 (spec §4, endpoints 6-8)
+    /**
+     * The header above the dues list: how many students owe, and how much.
+     *
+     * Every figure is an aggregate of the SAME expressions dues() filters and labels each
+     * row with — REMAINING_SQL above all — so the header and the list it sits on top of
+     * cannot disagree. Debt has exactly one definition in this API and this is not a
+     * second one.
+     *
+     * Takes the branch explicitly rather than leaning on BelongsToBranch: the scope only
+     * exists while a user is authenticated, and a report resolved outside a request would
+     * otherwise total the whole institute into one branch's header.
+     *
+     * @return array<string, float|int>
+     */
+    public function summary(int $branchId): array;
+
+    /**
+     * The branch's fines, newest first.
+     *
+     * `$filters` takes `status` (`all|paid|unpaid`) and `search`. **`status` is derived,
+     * not stored**: a fine is paid when `paid_amount >= amount`, which is a comparison
+     * between two columns rather than a third column that can go stale. The filter runs
+     * in SQL before paginate(), so the pagination metadata describes the rows the caller
+     * actually gets.
+     */
+    public function fines(array $filters, int $branchId, int $perPage = 15): LengthAwarePaginator;
+
+    /**
+     * Take cash against ONE named fine.
+     *
+     * Distinct from recordPayment(), which takes a tender against the student as a whole
+     * and spills it across the fines oldest-first: this endpoint names a fine, so cash it
+     * cannot absorb is refused rather than moved somewhere the counter did not ask for.
+     *
+     * `$data` carries `amountUSD` / `amountSypNew`, the optional `banknotes` list, and the
+     * cancelled currency's legs, which are refused with a 422 when non-zero (spec §2.2).
+     * The voucher goes through TreasuryService::record() (spec §2.3) and the locks are
+     * taken in the canonical enrolment → fines → treasury order.
+     *
+     * `paid_at` is stamped only when the payment SETTLES the fine, so it never contradicts
+     * the derived status beside it. The returned model carries the payment voucher as a
+     * `paymentLog` relation — `treasury_log_id` on the row itself is the zero-cash LEVY
+     * voucher and is left alone.
+     *
+     * @throws AccountantApiException 403 foreign branch, 409 already settled
+     * @throws ValidationException 422 overpayment, cancelled currency, missing serial
+     */
+    public function payFine(int $fineId, array $data, int $branchId, int $employeeId): StudentFine;
 }

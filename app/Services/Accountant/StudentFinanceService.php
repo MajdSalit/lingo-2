@@ -7,6 +7,7 @@ use App\Enums\AuditAction;
 use App\Enums\CertificateRequestStatus;
 use App\Enums\TreasuryCategory;
 use App\Enums\TreasuryLogType;
+use App\Exceptions\Accountant\AccountantApiException;
 use App\Interfaces\Accountant\ExchangeRateServiceInterface;
 use App\Interfaces\Accountant\StudentFinanceServiceInterface;
 use App\Interfaces\Accountant\TreasuryServiceInterface;
@@ -20,7 +21,9 @@ use App\Models\StudentCourse;
 use App\Models\StudentFine;
 use App\Models\StudentSessionReservation;
 use App\Models\User;
+use App\Services\Accountant\Concerns\RefusesCancelledCurrency;
 use App\Services\AuditLogger;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
@@ -32,6 +35,9 @@ use Override;
 
 class StudentFinanceService implements StudentFinanceServiceInterface
 {
+    // The §2.2 refusal, shared with every other service that takes cash.
+    use RefusesCancelledCurrency;
+
     /**
      * $audit is defaulted to the class the container would inject anyway: the unit tests
      * build this service by hand and a required parameter would have rewritten every one
@@ -107,6 +113,17 @@ class StudentFinanceService implements StudentFinanceServiceInterface
 
     /** Everything the student has handed over against this enrolment, fee and fines together. */
     private const PAID_TOTAL_SQL = '(student_course.paid + '.self::FINE_PAID_SQL.')';
+
+    /**
+     * Everything this enrolment has been asked for, fee and fines together.
+     *
+     * Both fine sums, not just the outstanding one: a fine that has been PAID was still
+     * charged, and leaving it out would make the summary's charged figure fall as money
+     * came in. It is dues()'s per-row `total_charged` expressed in SQL, so
+     * charged - collected == outstanding by construction rather than by coincidence.
+     */
+    private const TOTAL_CHARGED_SQL = '(student_course.total_price + '
+        .self::FINE_OUTSTANDING_SQL.' + '.self::FINE_PAID_SQL.')';
 
     #[Override]
     public function dues(array $filters, int $perPage = 15): LengthAwarePaginator
@@ -1096,6 +1113,292 @@ class StudentFinanceService implements StudentFinanceServiceInterface
             );
 
             return $enrolment;
+        });
+    }
+
+    // ---- Phase 4 (endpoints 6-8): the dues header, the fines list, the fine payment ----
+
+    /**
+     * {@inheritDoc}
+     */
+    #[Override]
+    public function summary(int $branchId): array
+    {
+        // Every figure below is an aggregate of the SAME expressions dues() filters and
+        // labels each row with. That is the point of writing them here rather than
+        // re-deriving: a header that totals `total_price - paid` would drop every
+        // unsettled fine and disagree with the list printed underneath it — the Phase 1
+        // bug that let a student owing only a fine through the arrears gate.
+        $totals = $this->branchEnrolments($branchId)
+            ->selectRaw('count(*) as enrolments')
+            ->selectRaw('count(distinct student_course.student_id) as students')
+            ->selectRaw('coalesce(sum('.self::TOTAL_CHARGED_SQL.'), 0) as charged')
+            ->selectRaw('coalesce(sum('.self::PAID_TOTAL_SQL.'), 0) as collected')
+            ->selectRaw('coalesce(sum('.self::REMAINING_SQL.'), 0) as outstanding')
+            // SUM(CASE WHEN ...) rather than three COUNT queries: standard SQL that MySQL
+            // and SQLite compile identically, and one pass over the same rows, so the
+            // three counts cannot be taken from three different instants.
+            ->selectRaw('coalesce(sum(case when '.self::REMAINING_SQL.' <= 0 then 1 else 0 end), 0) as paid_count')
+            ->selectRaw('coalesce(sum(case when '.self::PAID_TOTAL_SQL.' > 0 and '
+                .self::REMAINING_SQL.' > 0 then 1 else 0 end), 0) as partial_count')
+            ->selectRaw('coalesce(sum(case when '.self::PAID_TOTAL_SQL.' <= 0 and '
+                .self::REMAINING_SQL.' > 0 then 1 else 0 end), 0) as unpaid_count')
+            ->first();
+
+        return [
+            'total_students' => (int) $totals->students,
+            'total_enrolments' => (int) $totals->enrolments,
+            // Fee AND fines, so total - collected == outstanding holds on the wire, the
+            // same guarantee StudentDuesResource makes per row.
+            'total_charged_syp_new' => round((float) $totals->charged, 2),
+            'total_collected_syp_new' => round((float) $totals->collected, 2),
+            'total_outstanding_syp_new' => round((float) $totals->outstanding, 2),
+            // The three arms of dues()'s status filter, in the same precedence: 'paid'
+            // wins over 'unpaid' for a zero-fee enrolment. They partition the enrolments
+            // exactly, so the three always sum to total_enrolments.
+            'paid_count' => (int) $totals->paid_count,
+            'partially_paid_count' => (int) $totals->partial_count,
+            'unpaid_count' => (int) $totals->unpaid_count,
+            'overdue_count' => $this->overdueCount($branchId),
+        ];
+    }
+
+    /**
+     * The live enrolments of one branch, as the reports service scopes them.
+     *
+     * withoutGlobalScope('branch') plus an explicit predicate, never withoutGlobalScopes():
+     * the latter also strips SoftDeletes. The scope only exists while a user is
+     * authenticated, so leaning on it would sum every branch in the institute for a
+     * caller that resolved this service from a console command or a test.
+     */
+    private function branchEnrolments(int $branchId): Builder
+    {
+        return StudentCourse::withoutGlobalScope('branch')
+            ->where('student_course.branch_id', $branchId)
+            ->whereNull('withdrawn_at');
+    }
+
+    /**
+     * Enrolments past their due date that still owe something.
+     *
+     * whereDate, not a string comparison: due_date is a DATE column the model casts to
+     * `date`, and Laravel writes a Carbon back as 'Y-m-d H:i:s' — MySQL truncates that in
+     * a DATE column and SQLite stores it whole, so a plain `<` disagrees between the two
+     * drivers on the boundary day. whereDate compiles to a day-granular comparison on
+     * both (FinancialReportService §3).
+     */
+    private function overdueCount(int $branchId): int
+    {
+        return $this->branchEnrolments($branchId)
+            ->whereNotNull('due_date')
+            ->whereDate('due_date', '<', now()->toDateString())
+            ->whereRaw(self::REMAINING_SQL.' > 0')
+            ->count();
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    #[Override]
+    public function fines(array $filters, int $branchId, int $perPage = 15): LengthAwarePaginator
+    {
+        $query = StudentFine::withoutGlobalScope('branch')
+            ->with(['studentCourse.student.user', 'studentCourse.course', 'issuedBy'])
+            ->where('student_fines.branch_id', $branchId)
+            // By id, not created_at: two fines levied in the same second would otherwise
+            // come back in engine order and page 2 could repeat a row from page 1.
+            ->latest('id');
+
+        // Filtered in SQL, BEFORE paginate(), so total_items counts the rows the caller
+        // actually gets — the mistake dues() documents at length. `status` is not a
+        // column: it is the comparison between two, and these two arms mirror
+        // StudentFineResource's derivation term for term. If they drift, the list says
+        // one thing and each row's label says another.
+        if (! empty($filters['status']) && $filters['status'] !== 'all') {
+            match ($filters['status']) {
+                'paid' => $query->whereColumn('paid_amount', '>=', 'amount'),
+                'unpaid' => $query->whereColumn('paid_amount', '<', 'amount'),
+                // Anything else filters nothing, matching how transactions() treats
+                // type=all.
+                default => $query,
+            };
+        }
+
+        if (! empty($filters['search'])) {
+            // Escaped, then wrapped: a student typed with a % or an _ is a name, not a
+            // wildcard, and LIKE would otherwise widen the page silently.
+            $term = '%'.addcslashes((string) $filters['search'], '%_\\').'%';
+
+            // Grouped, not chained: an ungrouped orWhere would escape the branch
+            // predicate above and put another branch's fines on the page.
+            $query->where(fn ($q) => $q
+                ->where('reason', 'like', $term)
+                ->orWhereHas('studentCourse.student', fn ($s) => $s
+                    ->where('student_code', 'like', $term))
+                ->orWhereHas('studentCourse.student.user', fn ($u) => $u
+                    ->where('first_name', 'like', $term)
+                    ->orWhere('last_name', 'like', $term)));
+        }
+
+        return $query->paginate($perPage);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    #[Override]
+    public function payFine(int $fineId, array $data, int $branchId, int $employeeId): StudentFine
+    {
+        // The cancelled currency, first and outside the transaction: nothing has been
+        // written yet, so a refusal here costs no rollback (spec §2.2).
+        $this->refuseCancelledCurrency($data);
+
+        $rate = $this->exchangeRateService->currentRate();
+        $usd = (float) ($data['amountUSD'] ?? 0);
+        $sypNew = (float) ($data['amountSypNew'] ?? 0);
+        $amount = round(($usd * $rate) + $sypNew, 2);
+
+        if ($amount <= 0) {
+            throw ValidationException::withMessages(['amount' => 'A payment must be greater than zero.']);
+        }
+
+        // The same $100 rule recordPayment() applies, read from the branch rather than
+        // assumed: a note that has to be traceable is no less traceable because the cash
+        // was for a fine.
+        $branch = Branch::withoutGlobalScope('branch')->findOrFail($branchId);
+        $banknotes = $data['banknotes'] ?? [];
+        $hundreds = collect($banknotes)->where('denomination', 100)->count();
+
+        if ($branch->require_100_dollar_serial && $usd >= 100 && $hundreds === 0) {
+            throw ValidationException::withMessages([
+                'banknotes' => 'A serial number is required for every $100 note at this branch.',
+            ]);
+        }
+
+        // Written from the call site because a DB::transaction guard is inert under test
+        // — RefreshDatabase already holds one, so a missing wrapper still passes.
+        return DB::transaction(function () use ($fineId, $data, $branchId, $employeeId, $usd, $sypNew, $amount, $banknotes) {
+            // Read UNLOCKED, and only to learn which enrolment this fine hangs off. The
+            // lock order is enrolment → fines → treasury, so the enrolment has to be
+            // taken first, and it cannot be named without reading the fine — reading is
+            // not locking, and the authoritative re-read under the lock is three lines
+            // down. Phase 1 shipped two deadlocks by inverting this order, one of them
+            // confirmed with a live `ERROR 1205 lock wait timeout`.
+            $unlocked = StudentFine::withoutGlobalScope('branch')->findOrFail($fineId);
+
+            // Fenced to the caller's own branch (spec §4.1), before anything is written.
+            // Taking cash for another branch's fine credits a receivable nobody there
+            // agreed to settle and puts the money in the wrong drawer.
+            if ((int) $unlocked->branch_id !== $branchId) {
+                throw AccountantApiException::forbidden(
+                    'Unauthorized. You may only collect fines levied at your own branch.'
+                );
+            }
+
+            // ---- CANONICAL LOCK ORDER: enrolment -> fines -> treasury ----------------
+            $enrolment = StudentCourse::withoutGlobalScope('branch')
+                ->whereKey($unlocked->student_course_id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            // Re-read under the lock. paid_amount is a running total read here and
+            // written below, so two cashiers taking cash against the same fine would
+            // otherwise both see it unsettled and both allocate against it.
+            $fine = StudentFine::withoutGlobalScope('branch')
+                ->whereKey($fineId)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $outstanding = round((float) $fine->amount - (float) $fine->paid_amount, 2);
+
+            if ($outstanding <= 0) {
+                throw AccountantApiException::conflict('This fine has already been settled.');
+            }
+
+            if ($amount > $outstanding) {
+                // Not spilled onto the next fine the way recordPayment() does. This
+                // endpoint names ONE fine, so cash the named fine cannot absorb has
+                // nowhere to go that the caller asked for — silently moving it would
+                // settle a fine nobody at the counter mentioned.
+                throw ValidationException::withMessages([
+                    'amount' => "This payment exceeds the fine's outstanding balance of {$outstanding}.",
+                ]);
+            }
+
+            // Through record(), never into main_treasury_logs (spec §2.3): it holds the
+            // exchange-rate guard, the negative-amount guard, the drawer lock and the
+            // serials. It takes the treasury lock LAST, which is what the ordering above
+            // exists to guarantee.
+            $log = $this->treasuryService->record($branchId, $employeeId, [
+                'transaction_type' => TreasuryLogType::INCOME->value,
+                'category' => TreasuryCategory::FINES->value,
+                'title' => 'Fine payment',
+                'description' => $data['description'] ?? "Payment against fine #{$fine->id}",
+                'paid_usd' => $usd,
+                'paid_syp_new' => $sypNew,
+                // The FINE, not the enrolment: this voucher settles one named receivable,
+                // and statement() reads student_course rows through their own logs.
+                'source_type' => 'student_fines',
+                'source_id' => $fine->id,
+                'student_id' => $enrolment->student_id,
+                'banknotes' => $banknotes,
+            ]);
+
+            $booked = round((float) $log->amount, 2);
+
+            // The authoritative gate. $amount came from a currentRate() read taken before
+            // the transaction; record() makes its own read, so a rate change landing
+            // between the two can book more than the gate approved. The throw rolls the
+            // voucher, the drawer balance and the serials back with it.
+            if ($booked > $outstanding) {
+                throw ValidationException::withMessages([
+                    'amount' => "This payment exceeds the fine's outstanding balance of {$outstanding}.",
+                ]);
+            }
+
+            $fine->paid_amount = round((float) $fine->paid_amount + $booked, 2);
+
+            // Stamped only on SETTLEMENT, never on a partial. paid_at is what the fines
+            // list reports as the payment date next to a derived status, and a row
+            // reading `unpaid` beside a payment date is a contradiction somebody would
+            // have to resolve by opening the ledger.
+            if (round((float) $fine->paid_amount, 2) >= round((float) $fine->amount, 2)) {
+                $fine->paid_at = now();
+            }
+
+            $fine->save();
+
+            // The same commission the split path pays. A fine collected at the counter is
+            // the same event whichever endpoint took it, and paying commission on one
+            // route but not the other would make an employee's earnings depend on which
+            // screen the cashier used.
+            $this->payFineCommission($employeeId, $booked, $log, $enrolment);
+
+            // Keyed on the FINE, not the student: this operation names one receivable and
+            // "what happened to fine 42?" is the question the trail has to answer. The
+            // student is in the metadata, and the treasury's own record_transaction line
+            // carries the voucher as its entity.
+            $this->audit->record(
+                AuditAction::PAY_FINE->value,
+                'StudentFines',
+                (string) $fine->id,
+                [
+                    'branch_id' => $branchId,
+                    'student_id' => $enrolment->student_id,
+                    'enrolment_id' => $enrolment->id,
+                    'amount_syp_new' => $booked,
+                    'paid_usd' => $usd,
+                    'paid_syp_new' => $sypNew,
+                    'treasury_log_id' => $log->id,
+                    'settled' => $fine->paid_at !== null,
+                ],
+            );
+
+            // Set as a relation rather than written to a column: `treasury_log_id` on this
+            // row is the ZERO-CASH LEVY voucher adjust() wrote, and overwriting it would
+            // erase the record of who imposed the fine and when. The payment voucher is
+            // handed to the Resource this way, which costs no query and persists nothing.
+            return $fine->setRelation('paymentLog', $log);
         });
     }
 }

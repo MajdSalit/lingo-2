@@ -117,6 +117,10 @@ class AccountantRouteCoverageTest extends TestCase
      * caller's own branch inside the service; `/inventory/main/items` carries no branch
      * segment because the warehouse is resolved from `branches.is_main_warehouse`.
      *
+     * Task 3 added the five student-financial and registration-receipt routes. Two of
+     * them are money: `/financials/fines/{id}/pay` and `/registration/receipts/{id}/collect`,
+     * both fenced to the caller's own branch inside their services.
+     *
      * @var array<int, string>
      */
     private const PHASE_4_ROUTES = [
@@ -124,10 +128,15 @@ class AccountantRouteCoverageTest extends TestCase
         'POST api/accountant/inventory/main/items',
         'POST api/accountant/inventory/branch/{branchId}/dispense',
         'GET|HEAD api/accountant/inventory/branch/{branchId}/operations',
+        'GET|HEAD api/accountant/financials/students/summary',
+        'GET|HEAD api/accountant/financials/fines',
+        'POST api/accountant/financials/fines/{id}/pay',
+        'GET|HEAD api/accountant/registration/receipts',
+        'POST api/accountant/registration/receipts/{id}/collect',
     ];
 
     /**
-     * 58 routes: Phase 1's 32, the inventory phase's 13, Phase 3's nine, and the four
+     * 63 routes: Phase 1's 32, the inventory phase's 13, Phase 3's nine, and the nine
      * Phase 4 has landed so far. 81 is where this phase ends, so the number moves once
      * per task until then. The URIs are pinned, not just counted — a renamed path with the
      * count intact is exactly the change a bare assertCount() waves through, and every one
@@ -141,7 +150,7 @@ class AccountantRouteCoverageTest extends TestCase
      * If this fails, run `php artisan route:list --path=accountant`, and change
      * the lists only when the new routes are ones you meant to add.
      */
-    public function test_the_accountant_route_surface_is_fifty_eight_routes(): void
+    public function test_the_accountant_route_surface_is_sixty_three_routes(): void
     {
         $expected = array_merge(
             self::PHASE_1_ROUTES, self::PHASE_2_ROUTES, self::PHASE_3_ROUTES, self::PHASE_4_ROUTES
@@ -155,7 +164,7 @@ class AccountantRouteCoverageTest extends TestCase
             ->all();
 
         $this->assertSame($expected, $uris, "accountant route surface changed:\n".implode("\n", $uris));
-        $this->assertCount(58, $uris);
+        $this->assertCount(63, $uris);
     }
 
     /**

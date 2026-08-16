@@ -7,6 +7,7 @@ use App\Models\MainTreasuryLog;
 use App\Models\Student;
 use App\Models\StudentCertificateRequest;
 use App\Models\StudentCourse;
+use App\Models\StudentFine;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Log;
 
@@ -150,6 +151,43 @@ class LoggedStudentFinanceService implements StudentFinanceServiceInterface
             return $result;
         } catch (\Exception $e) {
             Log::error("[StudentFinanceService] FAILED to withdraw student {$studentId}. Error: ".$e->getMessage());
+            throw $e;
+        }
+    }
+    // ---- Phase 4 (endpoints 6-8) --------------------------------------------------
+
+    /** Unlogged, like every other read here. */
+    public function summary(int $branchId): array
+    {
+        return $this->innerService->summary($branchId);
+    }
+
+    public function fines(array $filters, int $branchId, int $perPage = 15): LengthAwarePaginator
+    {
+        return $this->innerService->fines($filters, $branchId, $perPage);
+    }
+
+    public function payFine(int $fineId, array $data, int $branchId, int $employeeId): StudentFine
+    {
+        $start = microtime(true);
+        $usd = $this->scalar($data['amountUSD'] ?? 0);
+        $sypNew = $this->scalar($data['amountSypNew'] ?? 0);
+        Log::info("[StudentFinanceService] Employee {$employeeId} collecting fine {$fineId} on Branch ID: {$branchId} ({$usd} USD + {$sypNew} SYP-new)");
+
+        try {
+            $result = $this->innerService->payFine($fineId, $data, $branchId, $employeeId);
+            $ms = round((microtime(true) - $start) * 1000, 2);
+            // Whether the fine CLOSED is the half worth having: a part payment leaves a
+            // receivable open, and that is what somebody chases next month.
+            $state = $result->paid_at !== null ? 'settled' : 'still open';
+            Log::info("[StudentFinanceService] Fine {$fineId} now {$result->paid_amount}/{$result->amount} ({$state}) in {$ms}ms");
+
+            return $result;
+        } catch (\Exception $e) {
+            // Every refusal lands here — a foreign branch (403), an already-settled fine
+            // (409), an overpayment or a cancelled-currency leg (422) — and all of them
+            // are exactly what somebody will later insist never happened.
+            Log::error("[StudentFinanceService] FAILED to collect fine {$fineId} on Branch ID: {$branchId}. Error: ".$e->getMessage());
             throw $e;
         }
     }
