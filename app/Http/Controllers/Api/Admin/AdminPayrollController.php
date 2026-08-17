@@ -3,54 +3,125 @@
 namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Admin\GetAdminPayrollRequest;
+use App\Http\Requests\Admin\GetPayrollDetailsRequest;
+use App\Http\Resources\Admin\PayrollLineResource;
+use App\Interfaces\Admin\AdminPayrollServiceInterface;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 /**
- * SCAFFOLD ONLY — Admin "Finanace" contract, task 4.
+ * Admin payroll — the four endpoints of spec §5.1.
  *
- * The routes for these methods are registered in routes/admin.php so that
- * `php artisan route:list` resolves while the implementation lands. Every method
- * answers 501 until it is written; none of them touches the database.
+ * Touches no Eloquent: every figure comes from AdminPayrollServiceInterface, and the two
+ * POSTs reach the Accountant's payroll_periods ladder through it rather than
+ * reimplementing "approved" a second time (spec §4.2).
  *
- * Replace this file wholesale when implementing the task. Do not add routes —
- * they already exist.
+ * The `pagination` block is nested INSIDE `data`, beside `items` and `totals`, because
+ * the collection's own example puts it there.
  */
 class AdminPayrollController extends Controller
 {
-    public function index(Request $request): JsonResponse
+    public function __construct(private AdminPayrollServiceInterface $payrolls) {}
+
+    private function branchId(Request $request): ?int
     {
-        return response()->json([
-            'status' => false,
-            'message' => 'Not implemented yet.',
-            'data' => null,
-        ], 501);
+        return $request->user()->employee?->branch_id;
     }
 
-    public function details(Request $request): JsonResponse
+    private function noBranchResponse(): JsonResponse
     {
         return response()->json([
             'status' => false,
-            'message' => 'Not implemented yet.',
-            'data' => null,
-        ], 501);
+            'message' => 'Unauthorized. Your account is not linked to a branch.',
+        ], 403);
     }
 
-    public function approve(Request $request): JsonResponse
+    public function index(GetAdminPayrollRequest $request): JsonResponse
     {
+        if (! $branchId = $this->branchId($request)) {
+            return $this->noBranchResponse();
+        }
+
+        $month = (string) $request->validated('month');
+        $role = (string) $request->validated('role');
+
+        $result = $this->payrolls->index(
+            $branchId, $month, $role, (int) $request->validated('limit', 10)
+        );
+
+        $paginator = $result['paginator'];
+
         return response()->json([
-            'status' => false,
-            'message' => 'Not implemented yet.',
-            'data' => null,
-        ], 501);
+            'status' => true,
+            'message' => 'Payroll summary retrieved successfully.',
+            'data' => [
+                // Echoed back exactly as sent, so the caller can tell which month answered.
+                'period' => $month,
+                'role' => $role,
+                'items' => PayrollLineResource::collection($result['items'])->resolve($request),
+                'totals' => $result['totals'],
+                'pagination' => [
+                    'totalItems' => $paginator->total(),
+                    'pageSize' => $paginator->perPage(),
+                    'currentPage' => $paginator->currentPage(),
+                    'totalPages' => $paginator->lastPage(),
+                    'nextPageUrl' => $paginator->nextPageUrl(),
+                ],
+            ],
+        ], 200);
     }
 
-    public function confirmFunds(Request $request): JsonResponse
+    public function details(GetPayrollDetailsRequest $request, int $teacherId): JsonResponse
     {
+        if (! $branchId = $this->branchId($request)) {
+            return $this->noBranchResponse();
+        }
+
+        $details = $this->payrolls->details(
+            $branchId, $teacherId, (string) $request->validated('month')
+        );
+
         return response()->json([
-            'status' => false,
-            'message' => 'Not implemented yet.',
-            'data' => null,
-        ], 501);
+            'status' => true,
+            'message' => 'Payroll details retrieved successfully.',
+            'data' => (new PayrollLineResource($details))->resolve($request),
+        ], 200);
+    }
+
+    public function approve(Request $request, int $reportId): JsonResponse
+    {
+        if (! $branchId = $this->branchId($request)) {
+            return $this->noBranchResponse();
+        }
+
+        $result = $this->payrolls->approve($branchId, $reportId, $request->user()->employee->id);
+
+        return response()->json([
+            'status' => true,
+            // The contract interpolates the month: "Payroll report for August 2026
+            // approved successfully."
+            'message' => "Payroll report for {$result['monthName']} {$result['year']} approved successfully.",
+            'data' => [
+                'reportId' => $result['reportId'],
+                'month' => $result['month'],
+                'year' => $result['year'],
+                'status' => $result['status'],
+                'approvedAt' => $result['approvedAt'],
+            ],
+        ], 200);
+    }
+
+    public function confirmFunds(Request $request, int $reportId): JsonResponse
+    {
+        if (! $branchId = $this->branchId($request)) {
+            return $this->noBranchResponse();
+        }
+
+        return response()->json([
+            'status' => true,
+            'message' => 'Payroll fund confirmed successfully.',
+            'data' => $this->payrolls->confirmFunds($branchId, $reportId, $request->user()->employee->id),
+        ], 200);
     }
 }
