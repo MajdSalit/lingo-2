@@ -4,6 +4,11 @@ namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\GetInventoryReportsRequest;
+use App\Http\Requests\Admin\ResolveComplaintRequest;
+use App\Http\Requests\Admin\StoreAnnouncementRequest;
+use App\Http\Requests\Admin\UpdateAnnouncementRequest;
+use App\Http\Resources\Admin\AnnouncementResource;
+use App\Http\Resources\Admin\ComplaintResource;
 use App\Http\Resources\Admin\FinancialReportResource;
 use App\Http\Resources\Admin\InventoryReportResource;
 use App\Interfaces\Admin\ReportsServiceInterface;
@@ -14,9 +19,8 @@ use Illuminate\Pagination\LengthAwarePaginator;
 /**
  * The Reports folder of the Admin "Finanace" contract (spec §5.3).
  *
- * The three reads of task 6 are implemented. The six announcement and complaint
- * methods below are still the 501 scaffold and are task 7's — they deliberately do not
- * touch the service, because ReportsServiceInterface does not declare them yet.
+ * Three computed reads, complaint triage and announcement CRUD: one controller because
+ * the Postman folder groups them (spec §4.1).
  *
  * Every figure is SYP-new, overriding the contract's USD (spec §1 decision 9).
  */
@@ -72,56 +76,93 @@ class ReportsController extends Controller
 
     public function complaints(Request $request): JsonResponse
     {
+        $complaints = $this->reports->complaints($this->branchId($request), $request->integer('limit', 10));
+
         return response()->json([
-            'status' => false,
-            'message' => 'Not implemented yet.',
-            'data' => null,
-        ], 501);
+            'status' => true,
+            'message' => 'Complaints retrieved successfully.',
+            'data' => [
+                'items' => ComplaintResource::collection($complaints->items()),
+                'pagination' => $this->pagination($complaints),
+            ],
+        ]);
     }
 
-    public function resolveComplaint(Request $request): JsonResponse
+    public function resolveComplaint(ResolveComplaintRequest $request, int $id): JsonResponse
     {
+        $complaint = $this->reports->resolveComplaint(
+            $this->branchId($request),
+            $id,
+            $request->string('status')->toString(),
+            // resolved_by constrains `employees`; branchId() has already refused a caller
+            // with no employee profile, so this is never null by the time it is read.
+            (int) $request->user()->employee?->id,
+        );
+
         return response()->json([
-            'status' => false,
-            'message' => 'Not implemented yet.',
-            'data' => null,
-        ], 501);
+            'status' => true,
+            // Verbatim from the contract, lowercase status and all.
+            'message' => 'Complaint status updated to '.strtolower($request->string('status')->toString()).'.',
+            'data' => new ComplaintResource($complaint),
+        ]);
     }
 
     public function announcements(Request $request): JsonResponse
     {
         return response()->json([
-            'status' => false,
-            'message' => 'Not implemented yet.',
-            'data' => null,
-        ], 501);
+            'status' => true,
+            'message' => 'Announcements retrieved successfully.',
+            // No pagination block. The contract's example carries `items` and nothing
+            // else, and that is honoured rather than normalised (spec §5.3).
+            'data' => [
+                'items' => AnnouncementResource::collection(
+                    $this->reports->announcements($this->branchId($request))
+                ),
+            ],
+        ]);
     }
 
-    public function storeAnnouncement(Request $request): JsonResponse
+    public function storeAnnouncement(StoreAnnouncementRequest $request): JsonResponse
     {
+        $announcement = $this->reports->storeAnnouncement(
+            $this->branchId($request),
+            // admin_id constrains `users`, not `employees` — the user's id, not the
+            // employee's.
+            $request->user()->id,
+            $request->validated(),
+        );
+
         return response()->json([
-            'status' => false,
-            'message' => 'Not implemented yet.',
-            'data' => null,
-        ], 501);
+            'status' => true,
+            'message' => 'Announcement added successfully.',
+            'data' => new AnnouncementResource($announcement),
+        ]);
     }
 
-    public function updateAnnouncement(Request $request): JsonResponse
+    public function updateAnnouncement(UpdateAnnouncementRequest $request, int $id): JsonResponse
     {
+        $announcement = $this->reports->updateAnnouncement(
+            $this->branchId($request),
+            $id,
+            $request->validated(),
+        );
+
         return response()->json([
-            'status' => false,
-            'message' => 'Not implemented yet.',
-            'data' => null,
-        ], 501);
+            'status' => true,
+            'message' => 'Announcement updated successfully.',
+            'data' => new AnnouncementResource($announcement),
+        ]);
     }
 
-    public function deleteAnnouncement(Request $request): JsonResponse
+    public function deleteAnnouncement(Request $request, int $id): JsonResponse
     {
+        $this->reports->deleteAnnouncement($this->branchId($request), $id);
+
         return response()->json([
-            'status' => false,
-            'message' => 'Not implemented yet.',
-            'data' => null,
-        ], 501);
+            'status' => true,
+            'message' => 'Announcement deleted successfully.',
+            'data' => ['announcementId' => $id],
+        ]);
     }
 
     private function pagination(LengthAwarePaginator $paginator): array

@@ -6,6 +6,8 @@ use App\Enums\BatchStatus;
 use App\Enums\InventoryTxType;
 use App\Enums\TreasuryLogType;
 use App\Interfaces\Admin\ReportsServiceInterface;
+use App\Models\Announcement;
+use App\Models\Complaint;
 use App\Models\CourseBatch;
 use App\Models\InventoryOperation;
 use App\Models\InventoryStock;
@@ -20,8 +22,8 @@ use Illuminate\Support\Collection;
 use Override;
 
 /**
- * The three computed reads of spec §5.3. Task 7 adds announcements and complaints to
- * this class, because the Postman folder groups them (spec §4.1).
+ * The three computed reads of spec §5.3, plus complaint triage and announcement CRUD:
+ * they live in one class because the Postman folder groups them (spec §4.1).
  *
  * Two rules shape nearly every query here:
  *
@@ -159,6 +161,128 @@ class ReportsService implements ReportsServiceInterface
             ->values();
 
         return $this->paginate($rows, $perPage);
+    }
+
+    #[Override]
+    public function complaints(int $branchId, int $perPage = 10): LengthAwarePaginator
+    {
+        // `complaints` carries branch_id itself, so no join through employees or
+        // student_course is needed here. The scope is dropped and the predicate written
+        // by hand so the query cannot change meaning with the caller.
+        return Complaint::withoutGlobalScope('branch')
+            ->with(['complainant', 'accused', 'resolver.user'])
+            ->where('branch_id', $branchId)
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->paginate($perPage);
+    }
+
+    #[Override]
+    public function resolveComplaint(int $branchId, int $id, string $status, int $employeeId): Complaint
+    {
+        $complaint = $this->ownComplaint($branchId, $id);
+
+        // The column is an enum of lowercase values; the contract speaks Title Case.
+        $status = strtolower($status);
+
+        $complaint->update([
+            'status' => $status,
+            // resolved_by constrains `employees`, not `users` — this is the acting
+            // employee's id, never the user's.
+            'resolved_by' => $employeeId,
+            // Stamped only when the ticket actually closes. Re-opening a resolved
+            // complaint clears the stamp rather than leaving a closing time on an
+            // open ticket.
+            'resolved_at' => $status === 'resolved' ? Carbon::now() : null,
+        ]);
+
+        return $complaint->fresh(['complainant', 'accused', 'resolver.user']);
+    }
+
+    #[Override]
+    public function announcements(int $branchId): Collection
+    {
+        // withoutGlobalScope('branch') — never withoutGlobalScopes(), which would drop
+        // SoftDeletingScope and resurrect deleted posts. The trait's `branch_id = X`
+        // excludes NULL, and NULL is exactly what an institute-wide post carries, so the
+        // predicate is rewritten here to take the branch's rows AND the global ones.
+        return Announcement::withoutGlobalScope('branch')
+            ->where(fn ($query) => $query->where('branch_id', $branchId)->orWhereNull('branch_id'))
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->get();
+    }
+
+    #[Override]
+    public function storeAnnouncement(int $branchId, int $adminUserId, array $data): Announcement
+    {
+        // branch_id explicitly: BelongsToBranch is read-side only and never populates it
+        // on insert. A post added here belongs to the poster's branch; the global rows
+        // are seeded or written elsewhere.
+        $announcement = Announcement::create([
+            'branch_id' => $branchId,
+            'admin_id' => $adminUserId,
+            'title' => $data['title'],
+            'description' => $data['content'] ?? null,
+        ]);
+
+        return $this->stampDate($announcement, $data['date'] ?? null);
+    }
+
+    #[Override]
+    public function updateAnnouncement(int $branchId, int $id, array $data): Announcement
+    {
+        $announcement = $this->ownAnnouncement($branchId, $id);
+
+        $announcement->update([
+            'title' => $data['title'],
+            'description' => $data['content'] ?? null,
+        ]);
+
+        return $this->stampDate($announcement, $data['date'] ?? null);
+    }
+
+    #[Override]
+    public function deleteAnnouncement(int $branchId, int $id): void
+    {
+        // Soft delete: the table carries softDeletes for exactly this, and the delete is
+        // half of what makes a post read "Inactive" (see AnnouncementResource).
+        $this->ownAnnouncement($branchId, $id)->delete();
+    }
+
+    /**
+     * The contract sends a `date` with every announcement and there is no date column:
+     * the posting date IS `created_at`. It is written with forceFill()->saveQuietly()
+     * because timestamps are not fillable — a create() carrying 'created_at' silently
+     * dates the row today.
+     */
+    private function stampDate(Announcement $announcement, ?string $date): Announcement
+    {
+        if ($date !== null) {
+            $announcement->forceFill(['created_at' => Carbon::parse($date)])->saveQuietly();
+        }
+
+        return $announcement->fresh();
+    }
+
+    /**
+     * 404 rather than 403 for another branch's row: the caller has no business knowing
+     * the id exists. Global (branch_id NULL) announcements are readable by every branch
+     * but writable by none of them through this route — an institute-wide post is not
+     * one branch's to edit.
+     */
+    private function ownAnnouncement(int $branchId, int $id): Announcement
+    {
+        return Announcement::withoutGlobalScope('branch')
+            ->where('branch_id', $branchId)
+            ->findOrFail($id);
+    }
+
+    private function ownComplaint(int $branchId, int $id): Complaint
+    {
+        return Complaint::withoutGlobalScope('branch')
+            ->where('branch_id', $branchId)
+            ->findOrFail($id);
     }
 
     /** The first day of each of the trailing months, oldest first. */
