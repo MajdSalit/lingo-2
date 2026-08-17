@@ -111,11 +111,12 @@ class AdminReceiptEndpointsTest extends TestCase
 
         $item = $this->getJson('/api/getRegistrationReceipts')->json('data.items.0');
 
-        // assertEquals, not assertSame: the resource casts to float but JSON encodes a
-        // whole float as `100000`, which json_decode hands back as an int. The plan's
-        // assertSame(100000.0, ...) cannot pass through a JSON round-trip.
-        $this->assertEquals(100000.0, $item['receivedAmount']);   // <- paid_amount_usd
-        $this->assertEquals(150000.0, $item['totalDue']);         // <- total_amount_usd
+        // Delta, not assertSame: the resource casts to float but JSON encodes a whole
+        // float as `100000`, which json_decode hands back as an int, and assertSame is
+        // strict about the type. The plan's assertSame(100000.0, ...) can never pass
+        // through a JSON round-trip. The cent is the unit these figures mean.
+        $this->assertEqualsWithDelta(100000.0, $item['receivedAmount'], 0.01);   // <- paid_amount_usd
+        $this->assertEqualsWithDelta(150000.0, $item['totalDue'], 0.01);         // <- total_amount_usd
         $this->assertSame('2026-08-20', $item['dueDate']);      // <- next_due_date
         $this->assertSame('Pending', $item['status']);          // Title-cased from the enum
         $this->assertSame('Maya Abo Dehn', $item['studentName']);
