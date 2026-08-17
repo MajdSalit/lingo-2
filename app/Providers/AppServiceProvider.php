@@ -68,6 +68,10 @@ use App\Interfaces\Accountant\StaffFeedServiceInterface;
 use App\Interfaces\Accountant\StudentFinanceServiceInterface;
 use App\Interfaces\Accountant\SystemServiceInterface;
 use App\Interfaces\Accountant\TreasuryServiceInterface;
+use App\Interfaces\Admin\AdminPayrollServiceInterface;
+use App\Interfaces\Admin\AdminReceiptServiceInterface;
+use App\Interfaces\Admin\BonusServiceInterface;
+use App\Interfaces\Admin\CashboxServiceInterface;
 use App\Interfaces\Admin\CourseServiceInterface;
 use App\Interfaces\Admin\EmployeeServiceInterface;
 use App\Interfaces\Admin\FinanceServiceInterface;
@@ -80,6 +84,8 @@ use App\Interfaces\Admin\PayrollServiceInterface;
 use App\Interfaces\Admin\PlacementTestServiceInterface;
 use App\Interfaces\Admin\ProfileServiceInterface;
 use App\Interfaces\Admin\RemovedUserServiceInterface;
+use App\Interfaces\Admin\ReportsServiceInterface;
+use App\Interfaces\Admin\ScheduleServiceInterface;
 use App\Interfaces\Admin\StudentServiceInterface;
 use App\Interfaces\Admin\WorkingHoursServiceInterface;
 use App\Interfaces\AuthServiceInterface;
@@ -107,6 +113,10 @@ use App\Services\Accountant\StaffFeedService;
 use App\Services\Accountant\StudentFinanceService;
 use App\Services\Accountant\SystemService;
 use App\Services\Accountant\TreasuryService;
+use App\Services\Admin\AdminPayrollService;
+use App\Services\Admin\AdminReceiptService;
+use App\Services\Admin\BonusService;
+use App\Services\Admin\CashboxService;
 use App\Services\Admin\CourseService;
 use App\Services\Admin\EmployeeService;
 use App\Services\Admin\FinanceService;
@@ -119,6 +129,8 @@ use App\Services\Admin\PayrollService;
 use App\Services\Admin\PlacementTestService;
 use App\Services\Admin\ProfileService;
 use App\Services\Admin\RemovedUserService;
+use App\Services\Admin\ReportsService;
+use App\Services\Admin\ScheduleService;
 use App\Services\Admin\StudentService;
 use App\Services\Admin\WorkingHoursService;
 use App\Services\AuthService;
@@ -143,14 +155,29 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        /*
+         * Admin "Finanace" contract (2026-08-17). Bound straight to the concrete
+         * classes; the decorator chains of spec §4.5 replace these in task 10 —
+         * ReportsService and ScheduleService gain Logged(Cached(Base)), the other
+         * four gain Logged(Base) only.
+         *
+         * A service that is not registered here fails to resolve, which is the
+         * classic way an endpoint ships broken. AdminRouteCoverageTest asserts
+         * every one of these six resolves.
+         */
+        $this->app->bind(AdminPayrollServiceInterface::class, AdminPayrollService::class);
+        $this->app->bind(CashboxServiceInterface::class, CashboxService::class);
+        $this->app->bind(ReportsServiceInterface::class, ReportsService::class);
+        $this->app->bind(ScheduleServiceInterface::class, ScheduleService::class);
+        $this->app->bind(AdminReceiptServiceInterface::class, AdminReceiptService::class);
+        $this->app->bind(BonusServiceInterface::class, BonusService::class);
 
-    // Only trigger WhatsApp OTP listener on Registered event
+        // Only trigger WhatsApp OTP listener on Registered event
         Event::listen(
             Registered::class,
             SendWhatsAppOtpNotification::class
         );
 
-        
         Event::listen(
             Registered::class,
             SendEmailOtpNotification::class
