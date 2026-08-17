@@ -14,6 +14,7 @@ class DatabaseSeeder extends Seeder
             AreasSeeder::class,        // Depends on Governorates
             BranchSeeder::class,       // Depends on Areas
             LanguageSeeder::class,     //
+            LanguageSessionDurationSeeder::class, // Depends on Languages — session length per language
             LevelSeeder::class,        //
 
             // 2. Users & Profiles
