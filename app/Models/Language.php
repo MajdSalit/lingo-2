@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Language extends Model
 {
@@ -37,5 +38,14 @@ class Language extends Model
     public function libraryFile()
     {
         return $this->hasMany(LibraryFile::class);
+    }
+
+    /**
+     * Session length is fixed per language (spec §2.1) — at most one row per language,
+     * enforced by a unique index rather than by a service check.
+     */
+    public function sessionDuration(): HasOne
+    {
+        return $this->hasOne(LanguageSessionDuration::class);
     }
 }
