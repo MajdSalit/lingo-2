@@ -1,0 +1,942 @@
+{
+  "info": {
+    "name": "1-Admin — Finanace",
+    "description": "Admin role — the `Finanace` contract, 27 endpoints.\n\nGENERATED from the implementation: the request list comes from the Laravel route table and\nevery body and query string comes from the endpoint's FormRequest rules, or — for the eight\nactions that type-hint the bare Request — from the parameters the controller reads off it.\nRegenerate with docs/postman/generate-admin-collection.php.\n\n1.  URLS ARE FLAT AND UNPREFIXED — /api/getPayroll, not /api/admin/getPayroll. That is the\n    contract's shape and it is preserved exactly; the routes moved to routes/admin.php on\n    2026-08-17 without a single URL changing.\n2.  EVERY FIGURE IS SYP-NEW except the cashbox, which keeps its USD fields. Bonuses answer\n    \"currency\": \"SYP\" even where the contract example says USD. `sypOld` does not exist\n    anywhere: the old currency was cancelled before a line of this API was written.\n3.  THE ENVELOPE IS { status, message, data }, assembled in the controller. Messages are\n    copied VERBATIM from the contract, typos included.\n4.  PAGINATION PLACEMENT VARIES BY ENDPOINT, on purpose — each response mirrors its\n    contract example. getAnnouncements carries no pagination block at all.\n5.  NOTHING HERE IS ROLE-GATED. Every route sits behind auth:sanctum and nothing else,\n    including the payroll approval and fund confirmation the contract calls the manager's.\n    That is the headline item for the permissions phase, not an oversight in this one.\n6.  BRANCH SCOPING IS IMPLICIT: reads and writes are fenced to the authenticated\n    employee's branch. An account with no employee profile answers 403. The one deliberate\n    exception is getAnnouncements, which also returns institute-wide rows.\n7.  THE PAYROLL LADDER IS THE ACCOUNTANT'S. approvePayrollReport and confirmPayrollFund\n    move a payroll_periods row through PayrollApprovalStatus — whose real case names are\n    PAYROLL_APPROVED and FUNDS_SENT_NOTIFICATION — rather than reimplementing it. An\n    off-ladder transition answers 409, not 422.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Payroll",
+      "description": "The monthly teacher/employee payroll as the admin reads it. Pay is per SESSION; hours and hourRate are derived for the report and never stored (spec §3). The two POSTs delegate to the Accountant's payroll_periods ladder rather than duplicating it — one definition of \"approved\", one audit trail. NEITHER IS ROLE-GATED: the contract calls them the manager's, and this API has no authorization layer yet (spec §7). An off-ladder transition answers 409, not 422.",
+      "item": [
+        {
+          "name": "Get payroll — GET /getPayroll",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/getPayroll?month=Aug-2026&role=Teacher&limit=10",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "getPayroll"
+              ],
+              "query": [
+                {
+                  "key": "month",
+                  "value": "Aug-2026"
+                },
+                {
+                  "key": "role",
+                  "value": "Teacher"
+                },
+                {
+                  "key": "limit",
+                  "value": "10"
+                }
+              ]
+            },
+            "description": "GENERATED from the route table and App\\Http\\Requests\\Admin\\GetAdminPayrollRequest.\n\nHandler: App\\Http\\Controllers\\Api\\Admin\\AdminPayrollController@index\nSuccess: 200\n\nQuery (validation rules):\n  month                 required, string, regex:/^[A-Za-z]{3}-\\d{4}$/\n  role                  required, string, in:Teacher,Employee\n  limit                 sometimes, integer, min:1, max:100\n"
+          },
+          "response": []
+        },
+        {
+          "name": "Get payroll details — GET /getPayrollDetails/{teacherId}",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/getPayrollDetails/1?month=Aug-2026",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "getPayrollDetails",
+                "1"
+              ],
+              "query": [
+                {
+                  "key": "month",
+                  "value": "Aug-2026"
+                }
+              ]
+            },
+            "description": "GENERATED from the route table and App\\Http\\Requests\\Admin\\GetPayrollDetailsRequest.\n\nHandler: App\\Http\\Controllers\\Api\\Admin\\AdminPayrollController@details\nSuccess: 200\n\nPath parameters:\n  {teacherId} — example value 1\n\nQuery (validation rules):\n  month                 required, string, regex:/^[A-Za-z]{3}-\\d{4}$/\n"
+          },
+          "response": []
+        },
+        {
+          "name": "Approve payroll report — POST /approvePayrollReport/{reportId}",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/approvePayrollReport/1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "approvePayrollReport",
+                "1"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "GENERATED from the route table.\n\nHandler: App\\Http\\Controllers\\Api\\Admin\\AdminPayrollController@approve\nSuccess: 200\n\nPath parameters:\n  {reportId} — example value 1\n"
+          },
+          "response": []
+        },
+        {
+          "name": "Confirm payroll fund — POST /confirmPayrollFund/{reportId}",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/confirmPayrollFund/1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "confirmPayrollFund",
+                "1"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "GENERATED from the route table.\n\nHandler: App\\Http\\Controllers\\Api\\Admin\\AdminPayrollController@confirmFunds\nSuccess: 200\n\nPath parameters:\n  {reportId} — example value 1\n"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Cashbox",
+      "description": "The branch drawer, and the handover from the accountant's treasury to it. Deliberately NOT cached — a stale balance is a money bug, not a slow page. POST /cashbox/handover has no contract entry at all: its direction, body and response are inferred (spec §8 item 2).",
+      "item": [
+        {
+          "name": "Get cashbox — GET /getCashbox",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/getCashbox?limit=10",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "getCashbox"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "10"
+                }
+              ]
+            },
+            "description": "GENERATED from the route table.\n\nHandler: App\\Http\\Controllers\\Api\\Admin\\CashboxController@index\n\nQuery parameters read directly off the Request (no FormRequest declares them):\n  limit\n"
+          },
+          "response": []
+        },
+        {
+          "name": "Add transaction — POST /addTransaction",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/addTransaction",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "addTransaction"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"transactionType\": \"Receipt\",\n    \"amount\": 75000,\n    \"currency\": \"SYP\",\n    \"paymentStatus\": \"Paid\",\n    \"date\": \"2026-08-17\",\n    \"description\": \"Books sold at the front desk\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "GENERATED from the route table and App\\Http\\Requests\\Admin\\StoreCashboxTransactionRequest.\n\nHandler: App\\Http\\Controllers\\Api\\Admin\\CashboxController@storeTransaction\n\nBody (validation rules):\n  transactionType       required, string, in:Receipt,Payment\n  amount                required, numeric, min:0.01\n  currency              required, string, in:SYP,USD\n  paymentStatus         sometimes, string, in:Paid,Unpaid\n  date                  required, date\n  description           required, string, max:500\n"
+          },
+          "response": []
+        },
+        {
+          "name": "Cashbox handover — POST /cashbox/handover",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/cashbox/handover",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "cashbox",
+                "handover"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"amount\": 150000,\n    \"currency\": \"SYP\",\n    \"description\": \"Cash handed to the front desk for the morning shift\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "GENERATED from the route table and App\\Http\\Requests\\Admin\\StoreFundHandoverRequest.\n\nHandler: App\\Http\\Controllers\\Api\\Admin\\CashboxController@handover\n\nBody (validation rules):\n  amount                required, numeric, min:0.01\n  currency              sometimes, string, in:SYP\n  description           sometimes, nullable, string, max:500\n"
+          },
+          "response": []
+        },
+        {
+          "name": "Finance accountant cashbox — GET /finance/accountant-cashbox",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/finance/accountant-cashbox?limit=10",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "finance",
+                "accountant-cashbox"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "10"
+                }
+              ]
+            },
+            "description": "GENERATED from the route table.\n\nHandler: App\\Http\\Controllers\\Api\\Admin\\CashboxController@accountantCashbox\n\nQuery parameters read directly off the Request (no FormRequest declares them):\n  limit\n"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Reports",
+      "description": "The three overview reads, plus complaints and announcements — which are not reports, and sit here only because the Postman folder puts them here (spec §4.1). All figures are SYP, overriding the contract's USD (spec §1 decision 9). The announcements read crosses the branch boundary on purpose: announcements.branch_id is nullable for institute-wide posts, so the caller sees their own branch PLUS the global rows, and the response carries no pagination block.",
+      "item": [
+        {
+          "name": "Get reports overview — GET /getReportsOverview",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/getReportsOverview",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "getReportsOverview"
+              ]
+            },
+            "description": "GENERATED from the route table.\n\nHandler: App\\Http\\Controllers\\Api\\Admin\\ReportsController@overview\n"
+          },
+          "response": []
+        },
+        {
+          "name": "Get financial reports — GET /getFinancialReports",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/getFinancialReports?limit=10",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "getFinancialReports"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "10"
+                }
+              ]
+            },
+            "description": "GENERATED from the route table.\n\nHandler: App\\Http\\Controllers\\Api\\Admin\\ReportsController@financial\n\nQuery parameters read directly off the Request (no FormRequest declares them):\n  limit\n"
+          },
+          "response": []
+        },
+        {
+          "name": "Get inventory reports — GET /getInventoryReports",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/getInventoryReports?filter=Daily&limit=10",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "getInventoryReports"
+              ],
+              "query": [
+                {
+                  "key": "filter",
+                  "value": "Daily"
+                },
+                {
+                  "key": "limit",
+                  "value": "10"
+                }
+              ]
+            },
+            "description": "GENERATED from the route table and App\\Http\\Requests\\Admin\\GetInventoryReportsRequest.\n\nHandler: App\\Http\\Controllers\\Api\\Admin\\ReportsController@inventory\n\nQuery (validation rules):\n  filter                sometimes, string, in:Daily,Weekly,Monthly,Yearly\n  limit                 sometimes, integer, min:1, max:100\n"
+          },
+          "response": []
+        },
+        {
+          "name": "Get complaints — GET /getComplaints",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/getComplaints?limit=10",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "getComplaints"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "10"
+                }
+              ]
+            },
+            "description": "GENERATED from the route table.\n\nHandler: App\\Http\\Controllers\\Api\\Admin\\ReportsController@complaints\n\nQuery parameters read directly off the Request (no FormRequest declares them):\n  limit\n"
+          },
+          "response": []
+        },
+        {
+          "name": "Resolve complaint — PATCH /resolveComplaint/{id}",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/resolveComplaint/1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "resolveComplaint",
+                "1"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"status\": \"Resolved\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "GENERATED from the route table and App\\Http\\Requests\\Admin\\ResolveComplaintRequest.\n\nHandler: App\\Http\\Controllers\\Api\\Admin\\ReportsController@resolveComplaint\n\nPath parameters:\n  {id} — example value 1\n\nBody (validation rules):\n  status                required, string, in:Pending,Investigating,Resolved,Dismissed\n"
+          },
+          "response": []
+        },
+        {
+          "name": "Get announcements — GET /getAnnouncements",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/getAnnouncements",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "getAnnouncements"
+              ]
+            },
+            "description": "GENERATED from the route table.\n\nHandler: App\\Http\\Controllers\\Api\\Admin\\ReportsController@announcements\n"
+          },
+          "response": []
+        },
+        {
+          "name": "Add announcement — POST /addAnnouncement",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/addAnnouncement",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "addAnnouncement"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"title\": \"Term 3 registration opens Sunday\",\n    \"date\": \"2026-08-17\",\n    \"content\": \"Registration for the autumn term opens on Sunday at 09:00 in all branches.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "GENERATED from the route table and App\\Http\\Requests\\Admin\\StoreAnnouncementRequest.\n\nHandler: App\\Http\\Controllers\\Api\\Admin\\ReportsController@storeAnnouncement\n\nBody (validation rules):\n  title                 required, string, max:255\n  date                  required, date\n  status                sometimes, string, in:Active,Inactive\n  content               required, string\n"
+          },
+          "response": []
+        },
+        {
+          "name": "Edit announcement — PUT /editAnnouncement/{id}",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/editAnnouncement/1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "editAnnouncement",
+                "1"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"title\": \"Term 3 registration opens Sunday\",\n    \"date\": \"2026-08-17\",\n    \"content\": \"Registration for the autumn term opens on Sunday at 09:00 in all branches.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "GENERATED from the route table and App\\Http\\Requests\\Admin\\UpdateAnnouncementRequest.\n\nHandler: App\\Http\\Controllers\\Api\\Admin\\ReportsController@updateAnnouncement\n\nPath parameters:\n  {id} — example value 1\n\nBody (validation rules):\n  title                 required, string, max:255\n  date                  required, date\n  status                sometimes, string, in:Active,Inactive\n  content               required, string\n"
+          },
+          "response": []
+        },
+        {
+          "name": "Delete announcement — DELETE /deleteAnnouncement/{id}",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/deleteAnnouncement/1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "deleteAnnouncement",
+                "1"
+              ]
+            },
+            "description": "GENERATED from the route table.\n\nHandler: App\\Http\\Controllers\\Api\\Admin\\ReportsController@deleteAnnouncement\n\nPath parameters:\n  {id} — example value 1\n"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Schedule",
+      "description": "The day's sessions, the manager's appointments and the branch holiday calendar. Sessions and appointments are date-keyed and change hourly, so they are not cached; holidays are, because they change a few times a year. `getAppointments.type` is hardcoded \"Interview\" — manager_appointments has no type column (spec §8 item 3).",
+      "item": [
+        {
+          "name": "Get schedule sessions — GET /getScheduleSessions",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/getScheduleSessions?date=2026-08-17",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "getScheduleSessions"
+              ],
+              "query": [
+                {
+                  "key": "date",
+                  "value": "2026-08-17"
+                }
+              ]
+            },
+            "description": "GENERATED from the route table and App\\Http\\Requests\\Admin\\GetScheduleSessionsRequest.\n\nHandler: App\\Http\\Controllers\\Api\\Admin\\ScheduleController@sessions\n\nQuery (validation rules):\n  date                  required, date_format:Y-m-d\n"
+          },
+          "response": []
+        },
+        {
+          "name": "Get appointments — GET /getAppointments",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/getAppointments?limit=10",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "getAppointments"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "10"
+                }
+              ]
+            },
+            "description": "GENERATED from the route table.\n\nHandler: App\\Http\\Controllers\\Api\\Admin\\ScheduleController@appointments\n\nQuery parameters read directly off the Request (no FormRequest declares them):\n  limit\n"
+          },
+          "response": []
+        },
+        {
+          "name": "Get holidays — GET /getHolidays",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/getHolidays?limit=10",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "getHolidays"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "10"
+                }
+              ]
+            },
+            "description": "GENERATED from the route table.\n\nHandler: App\\Http\\Controllers\\Api\\Admin\\ScheduleController@holidays\n\nQuery parameters read directly off the Request (no FormRequest declares them):\n  limit\n"
+          },
+          "response": []
+        },
+        {
+          "name": "Add holiday — POST /addHoliday",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/addHoliday",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "addHoliday"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"date\": \"2026-08-17\",\n    \"holidayName\": \"Eid al-Fitr\",\n    \"description\": \"Institute closed for the holiday; no sessions are generated on this date.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "GENERATED from the route table and App\\Http\\Requests\\Admin\\StoreHolidayRequest.\n\nHandler: App\\Http\\Controllers\\Api\\Admin\\ScheduleController@storeHoliday\n\nBody (validation rules):\n  date                  required, date_format:Y-m-d\n  holidayName           required, string, max:255\n  description           nullable, string\n"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Receipts",
+      "description": "The SEND side of registration receipts; the accountant collects on them through POST /accountant/registration/receipts/{id}/collect. The student and the course arrive as NAMES, not ids — an ambiguous or unmatched name is a 422 with nothing written, never a guess. Per the owner's 2026-08-17 ruling `receivedAmount` is money still to be COLLECTED: it is written to required_now_usd, and paid_amount_usd starts at 0.",
+      "item": [
+        {
+          "name": "Get registration receipts — GET /getRegistrationReceipts",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/getRegistrationReceipts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "getRegistrationReceipts"
+              ]
+            },
+            "description": "GENERATED from the route table.\n\nHandler: App\\Http\\Controllers\\Api\\Admin\\AdminReceiptController@index\n"
+          },
+          "response": []
+        },
+        {
+          "name": "Send registration receipt — POST /sendRegistrationReceipt",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/sendRegistrationReceipt",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "sendRegistrationReceipt"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"studentName\": \"Lina Khoury\",\n    \"course\": \"English B1\",\n    \"receivedAmount\": 50,\n    \"totalAmountDue\": 200,\n    \"dueDate\": \"2026-09-15\",\n    \"notes\": \"Balance due on the first session.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "GENERATED from the route table and App\\Http\\Requests\\Admin\\SendRegistrationReceiptRequest.\n\nHandler: App\\Http\\Controllers\\Api\\Admin\\AdminReceiptController@send\n\nBody (validation rules):\n  studentName           required, string, max:255\n  course                required, string, max:255\n  receivedAmount        required, numeric, min:0\n  totalAmountDue        required, numeric, min:0.01, gte:receivedAmount\n  dueDate               required, date\n  notes                 nullable, string, max:1000\n"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Bonuses",
+      "description": "Commissions — rows in employee_ledgers. The list returns hand-granted AND auto-earned rows so the totals reconcile with payroll, but editBonus and deleteBonus refuse any row carrying a source_type: an automatically earned commission is not the admin's to rewrite. Answers \"currency\": \"SYP\" even where the contract example says USD (spec §1 decision 8), and a bonus granted after a payroll row exists does not retro-apply to it (spec §8 item 4).",
+      "item": [
+        {
+          "name": "Get bonuses — GET /getBonuses",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/getBonuses?limit=10",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "getBonuses"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "10"
+                }
+              ]
+            },
+            "description": "GENERATED from the route table.\n\nHandler: App\\Http\\Controllers\\Api\\Admin\\BonusController@index\n\nQuery parameters read directly off the Request (no FormRequest declares them):\n  limit\n"
+          },
+          "response": []
+        },
+        {
+          "name": "Add bonus — POST /addBonus",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/addBonus",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "addBonus"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"role\": \"Teacher\",\n    \"employeeId\": 1,\n    \"amount\": 150000,\n    \"currency\": \"SYP\",\n    \"date\": \"2026-08-17\",\n    \"reason\": \"Top performance in the July placement drive\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "GENERATED from the route table and App\\Http\\Requests\\Admin\\StoreBonusRequest.\n\nHandler: App\\Http\\Controllers\\Api\\Admin\\BonusController@store\n\nBody (validation rules):\n  role                  required, string, in:Teacher,Employee\n  employeeId            required, integer, exists:employees,id\n  amount                required, numeric, min:0.01\n  currency              sometimes, string, in:SYP\n  date                  required, date\n  reason                required, string, max:1000\n"
+          },
+          "response": []
+        },
+        {
+          "name": "Edit bonus — PUT /editBonus/{id}",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/editBonus/1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "editBonus",
+                "1"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"role\": \"Teacher\",\n    \"employeeId\": 1,\n    \"amount\": 150000,\n    \"currency\": \"SYP\",\n    \"date\": \"2026-08-17\",\n    \"reason\": \"Top performance in the July placement drive\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "GENERATED from the route table and App\\Http\\Requests\\Admin\\UpdateBonusRequest.\n\nHandler: App\\Http\\Controllers\\Api\\Admin\\BonusController@update\n\nPath parameters:\n  {id} — example value 1\n\nBody (validation rules):\n  role                  required, string, in:Teacher,Employee\n  employeeId            required, integer, exists:employees,id\n  amount                required, numeric, min:0.01\n  currency              sometimes, string, in:SYP\n  date                  required, date\n  reason                required, string, max:1000\n"
+          },
+          "response": []
+        },
+        {
+          "name": "Delete bonus — DELETE /deleteBonus/{id}",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/deleteBonus/1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "deleteBonus",
+                "1"
+              ]
+            },
+            "description": "GENERATED from the route table.\n\nHandler: App\\Http\\Controllers\\Api\\Admin\\BonusController@destroy\n\nPath parameters:\n  {id} — example value 1\n"
+          },
+          "response": []
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost/api",
+      "type": "string"
+    }
+  ]
+}

@@ -70,11 +70,15 @@ Where a service needs the branch **explicitly** (Institute, WorkingHours), the c
 
 ### Payroll
 
-`TeacherPayroll` / `EmployeePayroll` carry a plain-string `status` of `draft` → `pending_approval` → `approved` (**no enum class exists** — string literals are used throughout). `PayrollService` enforces a visibility lock (`status != 'draft'`) so admins never see drafts, and computes totals from a `clone`d query before paginating at 10/page.
+`TeacherPayroll` / `EmployeePayroll` carry a plain-string `status` of `draft` → `pending_approval` → `approved` — **there is no enum class for those**, string literals are used throughout. That is only true of the per-person payslip. The *period* — `payroll_periods.approval_status` — is backed by `App\Enums\PayrollApprovalStatus`, an eight-case enum whose happy path is `draft → pending_approval → payroll_approved → funds_requested → funds_sent_notification → funds_received → paid`, with `REJECTED` reachable from `pending_approval` only. **The case names are `PAYROLL_APPROVED` and `FUNDS_SENT_NOTIFICATION`, not `APPROVED` / `FUNDS_SENT`** — the shorter names do not exist and guessing them is a fatal error. The two vocabularies overlap by name and mean different things: one is a payslip, the other is a month. An off-ladder transition on the period answers **409** (`AccountantApiException::conflict()`), not 422. `PayrollService` enforces a visibility lock (`status != 'draft'`) so admins never see drafts, and computes totals from a `clone`d query before paginating at 10/page.
 
 `PayrollApprovalService::approveMonth()` bulk-flips `pending_approval` → `approved` for both tables inside one `DB::transaction`, then dispatches `GenerateMasterPayrollArchiveJob` to Redis (180s timeout) — but **the job's PDF generation is entirely commented out** because `barryvdh/laravel-dompdf` is not in `composer.json`. `app/Http/Resources/views/PDFs/master_payroll_ledger.blade.php` is the waiting template. Installing dompdf and uncommenting is the remaining work.
 
 Month arguments use the string format `M-Y` (e.g. `Aug-2026`), parsed with `Carbon::createFromFormat`.
+
+### Routes
+
+`routes/api.php` holds only the public routes, the JMeter dump and the disabled payroll block. Each role's routes live in its own file — `routes/admin.php`, `routes/accountant.php`, `routes/student.php`, `routes/secretary.php` — and all five are loaded by `RouteServiceProvider` under the same `api` middleware and the same `/api` prefix, **with no prefix of their own**, so every URL is unchanged from when they shared one file. Admin URLs in particular stay flat (`/api/getPayroll`, not `/api/admin/getPayroll`) because the Postman contract writes them that way. A new route goes in its role's file; a role file is also the natural place to hang role middleware when the permissions phase arrives.
 
 ### Auth
 
@@ -82,7 +86,7 @@ Sanctum tokens, no session/SPA middleware (`EnsureFrontendRequestsAreStateful` i
 
 **Authorization is ad-hoc.** `roles`, `permissions`, `role_user`, `permission_role` tables and models exist (seeded by `AuthorizationSeeder`), but there is no policy or middleware layer. The only role check in the codebase is inline: `$user->roles()->where('name', 'admin')->exists()` in `StudentController::blacklist`. The Admin design docs state authorization is deliberately `auth:sanctum`-only for now.
 
-Not every route in `routes/api.php` is authenticated: the three payroll routes (`/payrolls`, `/payrolls/approve`, `/finance/payrolls/archive/{year}/{month}`) sit **after** the `auth:sanctum` group closes despite being indented as though inside it, and the Secretary routes at the bottom have their `->middleware('auth:sanctum')` commented out.
+Not every route is authenticated. The three payroll routes (`/payrolls`, `/payrolls/approve`, `/finance/payrolls/archive/{year}/{month}`) are commented out entirely in `routes/api.php` — they sat outside the `auth:sanctum` group despite being indented as though inside it — and every route in `routes/secretary.php` has its `->middleware('auth:sanctum')` commented out.
 
 ### Response shape
 
