@@ -55,11 +55,18 @@ class AdminReceiptService implements AdminReceiptServiceInterface
                 'branch_id' => $branchId,
                 'student_course_id' => $enrolment->id,
                 'total_amount_usd' => $total,
-                // What the counter must collect next: everything not already handed over
-                // at registration. Collection is strict-match against this column, so it
-                // has to be the outstanding instalment and not the whole fee again.
-                'required_now_usd' => max(round($total - $received, 2), 0),
-                'paid_amount_usd' => $received,
+                // The contract's `receivedAmount` is money still TO BE collected, not
+                // money already taken — owner ruling, 2026-08-17. It goes to
+                // `required_now_usd`, which the accountant's collect() strict-matches
+                // against, and `paid_amount_usd` starts at 0.
+                //
+                // The alternative (booking it as already paid) was rejected because
+                // nothing here writes a treasury voucher: the receipt would record cash
+                // the branch has no log for, and the books and the drawer would disagree
+                // by that amount. Every figure that enters the books does so through
+                // collect(), which writes the voucher with it.
+                'required_now_usd' => $received,
+                'paid_amount_usd' => 0,
                 'next_due_date' => $data['dueDate'],
                 'status' => RegistrationReceiptStatus::PENDING,
                 'notes' => $data['notes'] ?? null,

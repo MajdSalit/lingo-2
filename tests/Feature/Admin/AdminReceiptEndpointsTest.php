@@ -164,17 +164,26 @@ class AdminReceiptEndpointsTest extends TestCase
         $this->assertDatabaseHas('registration_receipts', [
             'student_course_id' => $this->mayaEnrolment->id,
             'branch_id' => $this->branch->id,
-            'paid_amount_usd' => 100000,
+            // receivedAmount is what is still to be COLLECTED (owner ruling 2026-08-17),
+            // so nothing is booked as paid until the accountant collects and writes the
+            // treasury voucher for it.
+            'required_now_usd' => 100000,
+            'paid_amount_usd' => 0,
             'total_amount_usd' => 150000,
             'notes' => 'Add notes for accountant...',
         ]);
     }
 
     /**
-     * required_now_usd is what the Accountant's strict-match collection compares against,
-     * so it has to be what is still outstanding — not the fee all over again.
+     * `required_now_usd` is what the Accountant's collection strict-matches against, and
+     * the owner ruled (2026-08-17) that the contract's `receivedAmount` is money still to
+     * be COLLECTED. So the two are the same figure, and a receipt raised here is
+     * collectable by the accountant without any further arithmetic.
+     *
+     * Booking it as already-paid instead was rejected: nothing on this endpoint writes a
+     * treasury voucher, so the receipt would record cash the branch has no log for.
      */
-    public function test_the_instalment_still_owed_is_what_the_accountant_will_collect(): void
+    public function test_what_the_accountant_will_collect_is_the_amount_this_endpoint_was_given(): void
     {
         Sanctum::actingAs($this->user);
 
@@ -185,7 +194,8 @@ class AdminReceiptEndpointsTest extends TestCase
 
         $receipt = RegistrationReceipt::where('code', $code)->firstOrFail();
 
-        $this->assertSame('50000.00', (string) $receipt->required_now_usd);
+        $this->assertSame('100000.00', (string) $receipt->required_now_usd);
+        $this->assertSame('0.00', (string) $receipt->paid_amount_usd);
     }
 
     public function test_the_generated_code_is_unique_across_two_sends(): void
