@@ -26,6 +26,10 @@ use App\Decorators\Accountant\SystemService\CachedSystemService;
 use App\Decorators\Accountant\SystemService\LoggedSystemService;
 use App\Decorators\Accountant\TreasuryService\CachedTreasuryService;
 use App\Decorators\Accountant\TreasuryService\LoggedTreasuryService;
+use App\Decorators\Admin\AdminPayrollService\LoggedAdminPayrollService;
+use App\Decorators\Admin\AdminReceiptService\LoggedAdminReceiptService;
+use App\Decorators\Admin\BonusService\LoggedBonusService;
+use App\Decorators\Admin\CashboxService\LoggedCashboxService;
 use App\Decorators\Admin\CourseService\CachedCourseService;
 use App\Decorators\Admin\CourseService\LoggedCourseService;
 use App\Decorators\Admin\FinanceService\CachedFinanceService;
@@ -40,6 +44,10 @@ use App\Decorators\Admin\ProfileService\CachedProfileService;
 use App\Decorators\Admin\ProfileService\LoggedProfileService;
 use App\Decorators\Admin\RemovedUserService\CachedRemovedUserService;
 use App\Decorators\Admin\RemovedUserService\LoggedRemovedUserService;
+use App\Decorators\Admin\ReportsService\CachedReportsService;
+use App\Decorators\Admin\ReportsService\LoggedReportsService;
+use App\Decorators\Admin\ScheduleService\CachedScheduleService;
+use App\Decorators\Admin\ScheduleService\LoggedScheduleService;
 use App\Decorators\Admin\WorkingHoursService\CachedWorkingHoursService;
 use App\Decorators\Admin\WorkingHoursService\LoggedWorkingHoursService;
 use App\Decorators\Student\StudentCatalogService\CachedStudentCatalogService;
@@ -156,21 +164,36 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         /*
-         * Admin "Finanace" contract (2026-08-17). Bound straight to the concrete
-         * classes; the decorator chains of spec §4.5 replace these in task 10 —
-         * ReportsService and ScheduleService gain Logged(Cached(Base)), the other
-         * four gain Logged(Base) only.
+         * Admin "Finanace" contract (2026-08-17), decorated per spec §4.5.
+         *
+         * Reports and Schedule are Logged(Cached(Base)): between them they hold the
+         * five stable reads of this phase — the three computed reports, the
+         * announcement board and the holiday calendar. Everything else on those two
+         * interfaces passes straight through the cache layer, complaints most
+         * deliberately: a support queue an hour out of date is a support failure.
+         *
+         * The other four are Logged(Base) with NO cache layer, and that is a
+         * decision rather than an omission — the cashbox because a stale balance is
+         * a money bug, payroll because its figures move with the approval ladder,
+         * receipts because the counter collects against them, and bonuses because
+         * they sum into payroll.
          *
          * A service that is not registered here fails to resolve, which is the
          * classic way an endpoint ships broken. AdminRouteCoverageTest asserts
          * every one of these six resolves.
          */
-        $this->app->bind(AdminPayrollServiceInterface::class, AdminPayrollService::class);
-        $this->app->bind(CashboxServiceInterface::class, CashboxService::class);
-        $this->app->bind(ReportsServiceInterface::class, ReportsService::class);
-        $this->app->bind(ScheduleServiceInterface::class, ScheduleService::class);
-        $this->app->bind(AdminReceiptServiceInterface::class, AdminReceiptService::class);
-        $this->app->bind(BonusServiceInterface::class, BonusService::class);
+        $this->app->bind(ReportsServiceInterface::class, fn ($app) => new LoggedReportsService(
+            new CachedReportsService($app->make(ReportsService::class))
+        ));
+
+        $this->app->bind(ScheduleServiceInterface::class, fn ($app) => new LoggedScheduleService(
+            new CachedScheduleService($app->make(ScheduleService::class))
+        ));
+
+        $this->app->bind(AdminPayrollServiceInterface::class, fn ($app) => new LoggedAdminPayrollService($app->make(AdminPayrollService::class)));
+        $this->app->bind(CashboxServiceInterface::class, fn ($app) => new LoggedCashboxService($app->make(CashboxService::class)));
+        $this->app->bind(AdminReceiptServiceInterface::class, fn ($app) => new LoggedAdminReceiptService($app->make(AdminReceiptService::class)));
+        $this->app->bind(BonusServiceInterface::class, fn ($app) => new LoggedBonusService($app->make(BonusService::class)));
 
         // Only trigger WhatsApp OTP listener on Registered event
         Event::listen(
