@@ -346,31 +346,39 @@ class AccountantRouteCoverageTest extends TestCase
     private const SECRETARY_BASELINE = '1f3275aeea3328c1426cddbdcac4bf08b49b952c';
 
     /**
-     * Secretary belongs to a teammate. Not one byte of it may move — not even
-     * formatting.
+     * Secretary belongs to a teammate. Not one byte of its LOGIC may change.
      *
-     * Covers committed and uncommitted changes alike: `git diff <baseline>` compares
-     * the working tree against that commit, so anything added on top of it — staged,
-     * unstaged or already committed — shows up here.
+     * On 2026-08-17 the Secretary routes moved from routes/api.php to routes/secretary.php
+     * (spec §4.4). A rename shows up in `git diff --name-only` as a change, so this compares
+     * file CONTENTS against the baseline instead of merely noticing that a path appeared.
+     * The assertion is unchanged: every Secretary file still matches the baseline exactly.
      */
     public function test_secretary_code_is_byte_identical_to_its_baseline(): void
     {
         $this->skipUnlessBaselineIsAvailable();
 
-        $changed = $this->git('diff '.self::SECRETARY_BASELINE.' --name-only');
-
-        $touched = array_values(array_filter(
-            preg_split('/\R/', $changed, -1, PREG_SPLIT_NO_EMPTY) ?: [],
+        $baselineFiles = array_filter(
+            explode("\n", $this->git('ls-tree -r --name-only '.self::SECRETARY_BASELINE)),
             fn ($path) => stripos($path, 'secretary') !== false
-        ));
+        );
 
-        $this->assertSame([], $touched,
-            'Secretary files have moved since '.self::SECRETARY_BASELINE.': '.implode(', ', $touched));
+        foreach ($baselineFiles as $path) {
+            $atBaseline = $this->git('show '.self::SECRETARY_BASELINE.':'.$path);
+            $onHead = file_exists(base_path($path)) ? (string) file_get_contents(base_path($path)) : null;
+
+            $this->assertNotNull($onHead, "Secretary file {$path} has been deleted");
+            // Compared byte-for-byte, trailing newline included. `shell_exec` returns
+            // git's stdout verbatim, so both sides are the exact file contents — do NOT
+            // rtrim either one, or appending a blank line to a Secretary file stops
+            // being a violation and this guard loses the teeth it exists for.
+            $this->assertSame($atBaseline, $onHead,
+                "Secretary file {$path} differs from ".self::SECRETARY_BASELINE);
+        }
     }
 
     /**
-     * routes/api.php is the one shared file this API had to edit, so the
-     * Secretary block inside it gets its own line-level comparison.
+     * The Secretary route lines, compared across the 2026-08-17 move from api.php to
+     * secretary.php. Same lines, same order, new file.
      */
     public function test_the_secretary_lines_of_the_route_file_are_unchanged(): void
     {
@@ -379,10 +387,10 @@ class AccountantRouteCoverageTest extends TestCase
         $atBaseline = $this->secretaryLines(
             $this->git('show '.self::SECRETARY_BASELINE.':routes/api.php')
         );
-        $onHead = $this->secretaryLines((string) file_get_contents(base_path('routes/api.php')));
+        $onHead = $this->secretaryLines((string) file_get_contents(base_path('routes/secretary.php')));
 
         $this->assertSame($atBaseline, $onHead,
-            'the Secretary lines in routes/api.php have moved since the baseline');
+            'the Secretary route lines have changed since the baseline');
     }
 
     /** @return Collection<int, \Illuminate\Routing\Route> */

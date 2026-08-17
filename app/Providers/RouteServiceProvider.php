@@ -46,6 +46,15 @@ class RouteServiceProvider extends ServiceProvider
                 ->prefix('api')
                 ->group(base_path('routes/api.php'));
 
+            // Split by role on 2026-08-17 (spec §4.3). Same middleware and same prefix as
+            // api.php above, so no URL changes — each file just owns one role's routes and
+            // becomes the natural place to hang role middleware in the permissions phase.
+            foreach (['admin', 'accountant', 'student', 'secretary'] as $role) {
+                Route::middleware('api')
+                    ->prefix('api')
+                    ->group(base_path("routes/{$role}.php"));
+            }
+
             Route::middleware('web')
                 ->group(base_path('routes/web.php'));
         });
